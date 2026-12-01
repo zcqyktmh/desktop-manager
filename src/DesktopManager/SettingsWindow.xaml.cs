@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -17,13 +18,31 @@ public partial class SettingsWindow : Window
     private readonly Action _exit;
     private readonly Action<string?> _wallpaperChanged;
     private readonly Action _opacityChanged;
+    private readonly bool _useEnglish;
+
+    private sealed record Choice(string Value, string Label);
 
     public SettingsWindow(AppState state, StartupService startup, AppDataStore store, Action save, Action exit, Action<string?> wallpaperChanged, Action opacityChanged)
     {
         InitializeComponent();
         _state = state; _startup = startup; _store = store; _save = save; _exit = exit; _wallpaperChanged = wallpaperChanged; _opacityChanged = opacityChanged;
-        ThemePicker.ItemsSource = new[] { "跟随 Windows", "浅色", "深色" };
-        ThemePicker.SelectedItem = state.Theme switch { "Light" => "浅色", "Dark" => "深色", _ => "跟随 Windows" };
+        var language = state.SettingsLanguage is "en" or "zh-Hans" ? state.SettingsLanguage : "System";
+        _useEnglish = language == "en" || (language == "System" && CultureInfo.CurrentUICulture.TwoLetterISOLanguageName != "zh");
+        Resources.MergedDictionaries.Add(new ResourceDictionary
+        {
+            Source = new Uri($"/{typeof(SettingsWindow).Assembly.GetName().Name};component/{(_useEnglish ? "SettingsStringsEnglish.xaml" : "SettingsStringsSimplifiedChinese.xaml")}", UriKind.Relative)
+        });
+        SetChoices(LanguagePicker, language,
+            new("System", Translate("跟随 Windows", "Follow Windows")), new("zh-Hans", "简体中文"), new("en", "English"));
+        LanguagePicker.SelectionChanged += (_, _) =>
+        {
+            if (LanguagePicker.SelectedValue is not string value) return;
+            _state.SettingsLanguage = value;
+            _save();
+        };
+        SetChoices(ThemePicker, state.Theme is "Light" or "Dark" ? state.Theme : "System",
+            new("System", Translate("跟随 Windows", "Follow Windows")),
+            new("Light", Translate("浅色", "Light")), new("Dark", Translate("深色", "Dark")));
         StartupCheck.IsChecked = state.StartWithWindows;
         TrayCheck.IsChecked = state.CloseToTray;
         SystemInfoCardCheck.IsChecked = state.SystemInfoCardEnabled;
@@ -41,7 +60,7 @@ public partial class SettingsWindow : Window
         IconSizeSlider.ValueChanged += (_, e) =>
         {
             var size = (int)e.NewValue;
-            IconSizeValue.Text = $"{size} 像素";
+            IconSizeValue.Text = Translate($"{size} 像素", $"{size} px");
             UpdateIconSizeDescription(size);
         };
         CardOpacitySlider.Value = Math.Clamp(state.CardBackgroundOpacity, 20, 100);
@@ -70,17 +89,19 @@ public partial class SettingsWindow : Window
         UpdateWallpaperDescription();
         WallpaperLibraryButton.Click += (_, _) => OpenWallpaperLibrary();
         ChooseWallpaperButton.Click += (_, _) => ChooseWallpaper();
-        AutoWallpaperStylePicker.ItemsSource = new[] { "风景", "自然", "星空", "海洋", "城市", "自定义关键词" };
-        AutoWallpaperStylePicker.SelectedItem = state.AutoWallpaperStyle;
+        SetChoices(AutoWallpaperStylePicker, state.AutoWallpaperStyle,
+            new("风景", Translate("风景", "Landscape")), new("自然", Translate("自然", "Nature")),
+            new("星空", Translate("星空", "Night sky")), new("海洋", Translate("海洋", "Ocean")),
+            new("城市", Translate("城市", "City")), new("自定义关键词", Translate("自定义关键词", "Custom keywords")));
         AutoWallpaperIntervalPicker.ItemsSource = new[]
         {
-            new { Label = "每 15 分钟", Minutes = 15 },
-            new { Label = "每 30 分钟", Minutes = 30 },
-            new { Label = "每 1 小时", Minutes = 60 },
-            new { Label = "每 3 小时", Minutes = 180 },
-            new { Label = "每 6 小时", Minutes = 360 },
-            new { Label = "每 12 小时", Minutes = 720 },
-            new { Label = "每天", Minutes = 1440 }
+            new { Label = Translate("每 15 分钟", "Every 15 minutes"), Minutes = 15 },
+            new { Label = Translate("每 30 分钟", "Every 30 minutes"), Minutes = 30 },
+            new { Label = Translate("每 1 小时", "Every hour"), Minutes = 60 },
+            new { Label = Translate("每 3 小时", "Every 3 hours"), Minutes = 180 },
+            new { Label = Translate("每 6 小时", "Every 6 hours"), Minutes = 360 },
+            new { Label = Translate("每 12 小时", "Every 12 hours"), Minutes = 720 },
+            new { Label = Translate("每天", "Daily"), Minutes = 1440 }
         };
         AutoWallpaperIntervalPicker.DisplayMemberPath = "Label";
         AutoWallpaperIntervalPicker.SelectedValuePath = "Minutes";
@@ -90,7 +111,7 @@ public partial class SettingsWindow : Window
         UpdateCustomWallpaperQueryVisibility();
         AutoWallpaperStylePicker.SelectionChanged += (_, _) =>
         {
-            if (AutoWallpaperStylePicker.SelectedItem is string style) _state.AutoWallpaperStyle = style;
+            if (AutoWallpaperStylePicker.SelectedValue is string style) _state.AutoWallpaperStyle = style;
             UpdateCustomWallpaperQueryVisibility();
             _save();
         };
@@ -114,45 +135,55 @@ public partial class SettingsWindow : Window
         };
     }
 
+    private string Translate(string chinese, string english) => _useEnglish ? english : chinese;
+
+    private static void SetChoices(ComboBox picker, string selectedValue, params Choice[] choices)
+    {
+        picker.DisplayMemberPath = nameof(Choice.Label);
+        picker.SelectedValuePath = nameof(Choice.Value);
+        picker.ItemsSource = choices;
+        picker.SelectedValue = selectedValue;
+    }
+
     private void UpdateCustomWallpaperQueryVisibility() =>
-        CustomWallpaperQueryRow.Visibility = string.Equals(AutoWallpaperStylePicker.SelectedItem as string, "自定义关键词", StringComparison.Ordinal)
+        CustomWallpaperQueryRow.Visibility = string.Equals(AutoWallpaperStylePicker.SelectedValue as string, "自定义关键词", StringComparison.Ordinal)
             ? Visibility.Visible
             : Visibility.Collapsed;
 
     private void Theme_Changed(object sender, SelectionChangedEventArgs e)
     {
-        if (ThemePicker.SelectedItem is not string value) return;
-        _state.Theme = value switch { "浅色" => "Light", "深色" => "Dark", _ => "System" };
+        if (ThemePicker.SelectedValue is not string value) return;
+        _state.Theme = value;
         ThemeService.Apply(_state.Theme); _save();
     }
 
     private void UpdateIconSizeDescription(int size)
     {
-        IconSizeValue.Text = $"{size} 像素";
-        IconSizeDescription.Text = "调整桌面分组中图标的显示大小";
+        IconSizeValue.Text = Translate($"{size} 像素", $"{size} px");
+        IconSizeDescription.Text = Translate("调整桌面分组中图标的显示大小", "Adjust icon size in desktop groups");
     }
 
     private void Startup_Click(object sender, RoutedEventArgs e)
     {
         var requested = StartupCheck.IsChecked == true;
         try { _startup.SetEnabled(requested); _state.StartWithWindows = requested; _save(); }
-        catch (Exception ex) { StartupCheck.IsChecked = _state.StartWithWindows; MessageBox.Show(this, $"无法更新启动设置：{ex.Message}", "桌面管家", MessageBoxButton.OK, MessageBoxImage.Error); }
+        catch (Exception ex) { StartupCheck.IsChecked = _state.StartWithWindows; MessageBox.Show(this, Translate($"无法更新启动设置：{ex.Message}", $"Could not update startup settings: {ex.Message}"), Translate("桌面管家", "Desktop Manager"), MessageBoxButton.OK, MessageBoxImage.Error); }
     }
 
     private void ExportBackup()
     {
-        var dialog = new SaveFileDialog { Title = "导出桌面管家备份", Filter = "JSON 文件 (*.json)|*.json", DefaultExt = ".json", FileName = $"桌面管家备份-{DateTime.Now:yyyyMMdd}.json" };
+        var dialog = new SaveFileDialog { Title = Translate("导出桌面管家备份", "Export Desktop Manager backup"), Filter = Translate("JSON 文件 (*.json)|*.json", "JSON files (*.json)|*.json"), DefaultExt = ".json", FileName = Translate($"桌面管家备份-{DateTime.Now:yyyyMMdd}.json", $"DesktopManager-backup-{DateTime.Now:yyyyMMdd}.json") };
         if (dialog.ShowDialog(this) != true) return;
-        try { _store.Save(_state); File.Copy(_store.DataFile, dialog.FileName, true); MessageBox.Show(this, "备份已导出。", "桌面管家", MessageBoxButton.OK, MessageBoxImage.Information); }
-        catch (Exception ex) { MessageBox.Show(this, $"导出失败：{ex.Message}", "桌面管家", MessageBoxButton.OK, MessageBoxImage.Error); }
+        try { _store.Save(_state); File.Copy(_store.DataFile, dialog.FileName, true); MessageBox.Show(this, Translate("备份已导出。", "Backup exported."), Translate("桌面管家", "Desktop Manager"), MessageBoxButton.OK, MessageBoxImage.Information); }
+        catch (Exception ex) { MessageBox.Show(this, Translate($"导出失败：{ex.Message}", $"Export failed: {ex.Message}"), Translate("桌面管家", "Desktop Manager"), MessageBoxButton.OK, MessageBoxImage.Error); }
     }
 
     private void ChooseWallpaper()
     {
         var dialog = new OpenFileDialog
         {
-            Title = "选择桌面壁纸",
-            Filter = "图片文件|*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff|所有文件|*.*",
+            Title = Translate("选择桌面壁纸", "Choose desktop wallpaper"),
+            Filter = Translate("图片文件|*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff|所有文件|*.*", "Image files|*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff|All files|*.*"),
             CheckFileExists = true,
             Multiselect = false
         };
@@ -176,7 +207,7 @@ public partial class SettingsWindow : Window
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, $"无法读取这张图片：{ex.Message}", "设置壁纸", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show(this, Translate($"无法读取这张图片：{ex.Message}", $"Could not read this image: {ex.Message}"), Translate("设置壁纸", "Set wallpaper"), MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 
@@ -197,13 +228,13 @@ public partial class SettingsWindow : Window
     private void UpdateWallpaperDescription()
     {
         WallpaperPathText.Text = string.IsNullOrWhiteSpace(_state.WallpaperPath)
-            ? "使用 Windows 当前壁纸"
+            ? Translate("使用 Windows 当前壁纸", "Use the current Windows wallpaper")
             : string.IsNullOrWhiteSpace(_state.WallpaperTitle)
                 ? _state.WallpaperPath
                 : $"{_state.WallpaperTitle} · {_state.WallpaperLicense}";
         WallpaperPathText.ToolTip = string.IsNullOrWhiteSpace(_state.WallpaperAuthor)
             ? _state.WallpaperPath
-            : $"作者：{_state.WallpaperAuthor}\n许可：{_state.WallpaperLicense}\n来源：{_state.WallpaperSourceUrl}";
+            : Translate($"作者：{_state.WallpaperAuthor}\n许可：{_state.WallpaperLicense}\n来源：{_state.WallpaperSourceUrl}", $"Author: {_state.WallpaperAuthor}\nLicense: {_state.WallpaperLicense}\nSource: {_state.WallpaperSourceUrl}");
     }
 
     private void Exit_Click(object sender, RoutedEventArgs e) { Close(); _exit(); }
