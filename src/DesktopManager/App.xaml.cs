@@ -1,4 +1,4 @@
-﻿using System.Configuration;
+using System.Configuration;
 using System.Data;
 using System.Windows;
 using System.Threading;
@@ -19,6 +19,8 @@ public partial class App : WpfApplication
         _instanceMutex = new Mutex(initiallyOwned: true, "Local\\DesktopManagerApp", out var createdNew);
         if (!createdNew)
         {
+            _instanceMutex.Dispose();
+            _instanceMutex = null;
             DesktopManager.Services.DesktopItemDiscovery.WriteStartupStage("OnStartup: another instance owns the mutex, shutting down");
             Shutdown();
             return;

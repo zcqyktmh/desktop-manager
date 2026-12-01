@@ -17,6 +17,7 @@ public static class ThemeService
         Set("SecondaryText", dark ? "#B8B8B8" : "#666666");
         Set("DividerBrush", dark ? "#414141" : "#E4E4E4");
         Set("AccentBrush", dark ? "#60A9F5" : "#0866C6");
+        Set("OnAccentBrush", dark ? "#102139" : "#FFFFFF");
         Set("HoverBrush", dark ? "#353535" : "#F3F6F9");
     }
 

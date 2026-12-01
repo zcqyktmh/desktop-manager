@@ -12,7 +12,7 @@ public partial class BookmarkDialog : Window
         InitializeComponent();
         if (existing is not null)
         {
-            DialogHeading.Text = "编辑网址";
+            Title = "编辑网址";
             NameBox.Text = existing.Name;
             UrlBox.Text = existing.Url;
             FolderBox.Text = existing.Folder;
@@ -20,15 +20,17 @@ public partial class BookmarkDialog : Window
             Result = new Bookmark { Id = existing.Id };
         }
         Loaded += (_, _) => NameBox.Focus();
+        NameBox.TextChanged += (_, _) => ValidationText.Visibility = Visibility.Collapsed;
+        UrlBox.TextChanged += (_, _) => ValidationText.Visibility = Visibility.Collapsed;
     }
 
     private void Save_Click(object sender, RoutedEventArgs e)
     {
         var name = NameBox.Text.Trim();
         var urlText = UrlBox.Text.Trim();
-        if (string.IsNullOrWhiteSpace(name)) { ValidationText.Text = "请输入显示名称。"; NameBox.Focus(); return; }
+        if (string.IsNullOrWhiteSpace(name)) { ShowError("请输入显示名称。", NameBox); return; }
         if (!Uri.TryCreate(urlText, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-        { ValidationText.Text = "请输入有效的 http 或 https 网址。"; UrlBox.Focus(); return; }
+        { ShowError("请输入以 http:// 或 https:// 开头的有效网址。", UrlBox); return; }
 
         Result = new Bookmark
         {
@@ -41,5 +43,10 @@ public partial class BookmarkDialog : Window
         DialogResult = true;
     }
 
-    private void Cancel_Click(object sender, RoutedEventArgs e) => DialogResult = false;
+    private void ShowError(string message, System.Windows.Controls.TextBox field)
+    {
+        ValidationText.Text = message;
+        ValidationText.Visibility = Visibility.Visible;
+        field.Focus();
+    }
 }

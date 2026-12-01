@@ -9,7 +9,6 @@ namespace DesktopManager.Services;
 public static class DesktopItemIconService
 {
     private static readonly ConcurrentDictionary<string, BitmapSource> Cache = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly ConcurrentDictionary<string, string> ShortcutTargets = new(StringComparer.OrdinalIgnoreCase);
 
     public static BitmapSource? GetIcon(string path)
     {
@@ -23,7 +22,7 @@ public static class DesktopItemIconService
     {
         if (!Path.GetExtension(path).Equals(".lnk", StringComparison.OrdinalIgnoreCase))
             return path;
-        var target = ShortcutTargets.GetOrAdd(path, ReadShortcutTarget);
+        var target = ReadShortcutTarget(path);
         return string.IsNullOrWhiteSpace(target) ? null : target;
     }
 

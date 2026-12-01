@@ -77,99 +77,68 @@ public sealed class AppDataStore
     /// One-time import of a state saved under the old %LOCALAPPDATA% folder, so users who
     /// already arranged their desktop keep their groups after the data folder moved.
     /// </summary>
-    private void MigrateFromProfileDirectory()
+    private AppState? ReadLegacyProfile()
     {
-        if (File.Exists(DataFile)) return;
-
         var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        if (string.IsNullOrWhiteSpace(profile)) return;
+        if (string.IsNullOrWhiteSpace(profile)) return null;
 
         var legacy = Path.Combine(profile, "AppData", "Local", "DesktopManager", "data.json");
-        if (!File.Exists(legacy)) return;
+        if (!File.Exists(legacy)) return null;
 
         try
         {
-            var state = JsonSerializer.Deserialize<AppState>(File.ReadAllText(legacy), JsonOptions);
-            if (state is null || LooksEmpty(state))
-            {
-                Trace("Migrate: legacy file held no real data, skipping");
-                return;
-            }
-
-            Save(state);
-            Trace($"Migrate: imported legacy state groups=[{string.Join(",", state.DesktopGroups)}] assign={(state.DesktopAssignments?.Count ?? 0)}");
+            var state = ReadState(legacy);
+            Trace("Migrate: loaded legacy profile");
+            return state;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             Trace($"Migrate: failed ({ex.GetType().Name})");
+            return null;
         }
     }
 
-    /// <summary>
-    /// True when the state carries no user data: either truly empty, or still holding the
-    /// factory default group names with no icon assignments. A fresh AppState has three default
-    /// group names, so counting groups alone is not enough to tell it apart from real data.
-    /// </summary>
-    private static bool LooksEmpty(AppState state)
+    private static AppState ReadState(string path)
     {
-        var assignments = state.DesktopAssignments?.Count ?? 0;
-        var groups = state.DesktopGroups;
-        var onlyDefaults = groups is null || groups.Count == 0 ||
-            groups.All(name => string.Equals(name, "工作常用", StringComparison.OrdinalIgnoreCase) ||
-                               string.Equals(name, "系统工具", StringComparison.OrdinalIgnoreCase) ||
-                               string.Equals(name, "临时收集", StringComparison.OrdinalIgnoreCase));
-        return assignments == 0 && onlyDefaults;
+        var state = JsonSerializer.Deserialize<AppState>(File.ReadAllText(path), JsonOptions)
+            ?? throw new JsonException("Expected a desktop configuration object.");
+        return Normalize(state);
     }
 
     public AppState Load()
     {
         Directory.CreateDirectory(DataDirectory);
-        MigrateFromProfileDirectory();
-        var exists = File.Exists(DataFile);
-        var length = exists ? new FileInfo(DataFile).Length : -1;
-        Trace($"Load: file='{DataFile}' exists={exists} length={length}");
-        if (!File.Exists(DataFile))
+        bool missing = !File.Exists(DataFile);
+        if (!missing)
         {
-            var initial = new AppState();
-            Save(initial);
-            return initial;
+            try
+            {
+                // A valid profile can have no groups or assignments and still contain
+                // bookmarks, settings, or a deliberately cleared desktop.
+                return ReadState(DataFile);
+            }
+            catch (JsonException ex)
+            {
+                var preserved = $"{DataFile}.corrupt-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}";
+                File.Copy(DataFile, preserved);
+                Trace($"Load: preserved {Path.GetFileName(preserved)} ({ex.GetType().Name})");
+            }
         }
 
-        try
-        {
-            var text = File.ReadAllText(DataFile);
-            var state = JsonSerializer.Deserialize<AppState>(text, JsonOptions) ?? new AppState();
-            var groups = state.DesktopGroups;
-            Trace($"Load: parsed groups=[{(groups is null ? "null" : string.Join(",", groups))}] assign={(state.DesktopAssignments is null ? "null" : state.DesktopAssignments.Count.ToString())} empty={LooksEmpty(state)}");
-            if (LooksEmpty(state))
-            {
-                var preserved = DataFile + ".corrupt-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
-                File.Copy(DataFile, preserved, overwrite: false);
-                Trace($"Load: empty state detected, preserved {Path.GetFileName(preserved)}");
-                var recovered = RecoverFromPreservedCopies();
-                if (recovered is not null)
-                {
-                    Trace("Load: recovered from snapshot");
-                    Save(recovered);
-                    return Normalize(recovered);
-                }
-                Trace("Load: no usable snapshot");
-            }
-            return Normalize(state);
-        }
-        catch (JsonException)
-        {
-            File.Copy(DataFile, DataFile + ".corrupt-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"), overwrite: false);
-            var initial = new AppState();
-            Save(initial);
-            return initial;
-        }
+        var state = RecoverFromPreservedCopies() ?? (missing ? ReadLegacyProfile() : null)
+            ?? Normalize(new AppState());
+        WriteState(state);
+        return state;
     }
 
     private static AppState Normalize(AppState state)
     {
+        state.CardBackgroundOpacity = Math.Clamp(state.CardBackgroundOpacity, 20, 100);
         state.Bookmarks ??= new ObservableCollection<Bookmark>();
         state.DesktopGroups ??= ["工作常用", "系统工具", "临时收集"];
+        var bookmarkGroups = new HashSet<string>(state.DesktopGroups, StringComparer.CurrentCultureIgnoreCase) { "常用网址", "未分组" };
+        foreach (var bookmark in state.Bookmarks)
+            if (!bookmarkGroups.Contains(bookmark.Group)) bookmark.Group = "未分组";
         state.DesktopAssignments = new Dictionary<string, string>(state.DesktopAssignments ?? [], StringComparer.OrdinalIgnoreCase);
         state.HiddenTaskbarItems ??= [];
         state.GroupLayouts = new Dictionary<string, DesktopGroupLayout>(state.GroupLayouts ?? [], StringComparer.OrdinalIgnoreCase);
@@ -193,7 +162,7 @@ public sealed class AppDataStore
     }
 
     /// <summary>
-    /// Looks for the most recent snapshot that still holds the user's group assignments.
+    /// Looks for the most recent readable profile backup.
     /// </summary>
     private AppState? RecoverFromPreservedCopies()
     {
@@ -210,10 +179,9 @@ public sealed class AppDataStore
             {
                 try
                 {
-                    var state = JsonSerializer.Deserialize<AppState>(File.ReadAllText(candidate), JsonOptions);
-                    if (state is null || LooksEmpty(state)) continue;
+                    var state = ReadState(candidate);
                     Trace($"Recover: using {Path.GetFileName(candidate)}");
-                    return Normalize(state);
+                    return state;
                 }
                 catch (Exception)
                 {
@@ -231,27 +199,12 @@ public sealed class AppDataStore
     {
         Directory.CreateDirectory(DataDirectory);
 
-        // Never let an empty in-memory state overwrite a file that still holds real data. If a
-        // transient UI or startup path ends up with no groups or assignments, the existing file
-        // is worth more than the empty one, so the write is skipped and reported.
-        if (File.Exists(DataFile) && LooksEmpty(state))
-        {
-            try
-            {
-                var existing = JsonSerializer.Deserialize<AppState>(File.ReadAllText(DataFile), JsonOptions);
-                if (existing is not null && !LooksEmpty(existing))
-                {
-                    Trace("Save: refused to overwrite populated data with an empty state");
-                    return;
-                }
-            }
-            catch (JsonException)
-            {
-                // Unreadable existing file: fall through and overwrite it.
-            }
-        }
-
         WriteRollingBackup();
+        WriteState(state);
+    }
+
+    private void WriteState(AppState state)
+    {
         var tempFile = DataFile + ".tmp";
         File.WriteAllText(tempFile, JsonSerializer.Serialize(state, JsonOptions));
         File.Move(tempFile, DataFile, overwrite: true);
@@ -266,7 +219,9 @@ public sealed class AppDataStore
             var stamp = File.GetLastWriteTimeUtc(DataFile).ToLocalTime().ToString("yyyyMMdd-HHmmss");
             var target = Path.Combine(DataDirectory, $"snapshot-{stamp}.json");
             if (File.Exists(target)) return;
-            File.Copy(DataFile, target, overwrite: false);
+            var contents = File.ReadAllBytes(DataFile);
+            if (JsonSerializer.Deserialize<AppState>(contents, JsonOptions) is null) return;
+            File.WriteAllBytes(target, contents);
 
             var snapshots = Directory.GetFiles(DataDirectory, "snapshot-*.json")
                 .OrderByDescending(File.GetLastWriteTimeUtc)

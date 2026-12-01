@@ -38,6 +38,7 @@ public sealed class AppState
     public string WeatherCity { get; set; } = "";
     public DesktopGroupLayout WeatherCardLayout { get; set; } = new() { Left = -1, Top = -1, Width = 300, Height = 210 };
     public int DesktopIconSize { get; set; } = 40;
+    public int CardBackgroundOpacity { get; set; } = 90;
     public bool TodoCardEnabled { get; set; } = true;
     public bool TodoCardPreferenceInitialized { get; set; }
     public ObservableCollection<TodoItem> TodoItems { get; set; } = [];

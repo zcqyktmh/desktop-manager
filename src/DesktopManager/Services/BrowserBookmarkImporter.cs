@@ -29,7 +29,7 @@ public static class BrowserBookmarkImporter
         if (!document.RootElement.TryGetProperty("roots", out var roots)) return [];
 
         var result = new List<ImportedBrowserBookmark>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var root in roots.EnumerateObject())
         {
             if (root.Value.ValueKind != JsonValueKind.Object) continue;
@@ -79,7 +79,7 @@ public static class BrowserBookmarkImporter
         var builder = new UriBuilder(uri) { Host = uri.Host.ToLowerInvariant() };
         if ((uri.Scheme == Uri.UriSchemeHttp && uri.Port == 80) || (uri.Scheme == Uri.UriSchemeHttps && uri.Port == 443))
             builder.Port = -1;
-        return builder.Uri.AbsoluteUri.TrimEnd('/');
+        return builder.Uri.AbsoluteUri;
     }
 
     private static void AddProfiles(List<BrowserBookmarkSource> sources, string browser, string userDataDirectory)

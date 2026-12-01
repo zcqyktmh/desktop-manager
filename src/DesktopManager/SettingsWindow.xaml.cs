@@ -1,9 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
-using System.Windows.Interop;
+using System.Windows.Input;
 using System.Windows.Media.Imaging;
-using System.Runtime.InteropServices;
 using DesktopManager.Models;
 using DesktopManager.Services;
 using Microsoft.Win32;
@@ -12,26 +10,18 @@ namespace DesktopManager;
 
 public partial class SettingsWindow : Window
 {
-    private const int DwmwaSystemBackdropType = 38;
-    private const int DwmwaWindowCornerPreference = 33;
-    private const int DwmSystemBackdropAcrylic = 3;
-    private const int DwmWindowCornerRound = 2;
-
-    [DllImport("dwmapi.dll", PreserveSig = true)]
-    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int valueSize);
-
     private readonly AppState _state;
     private readonly StartupService _startup;
     private readonly AppDataStore _store;
     private readonly Action _save;
     private readonly Action _exit;
     private readonly Action<string?> _wallpaperChanged;
+    private readonly Action _opacityChanged;
 
-    public SettingsWindow(AppState state, StartupService startup, AppDataStore store, Action save, Action exit, Action<string?> wallpaperChanged)
+    public SettingsWindow(AppState state, StartupService startup, AppDataStore store, Action save, Action exit, Action<string?> wallpaperChanged, Action opacityChanged)
     {
         InitializeComponent();
-        SourceInitialized += (_, _) => ApplyAcrylicBackdrop();
-        _state = state; _startup = startup; _store = store; _save = save; _exit = exit; _wallpaperChanged = wallpaperChanged;
+        _state = state; _startup = startup; _store = store; _save = save; _exit = exit; _wallpaperChanged = wallpaperChanged; _opacityChanged = opacityChanged;
         ThemePicker.ItemsSource = new[] { "跟随 Windows", "浅色", "深色" };
         ThemePicker.SelectedItem = state.Theme switch { "Light" => "浅色", "Dark" => "深色", _ => "跟随 Windows" };
         StartupCheck.IsChecked = state.StartWithWindows;
@@ -54,6 +44,16 @@ public partial class SettingsWindow : Window
             IconSizeValue.Text = $"{size} 像素";
             UpdateIconSizeDescription(size);
         };
+        CardOpacitySlider.Value = Math.Clamp(state.CardBackgroundOpacity, 20, 100);
+        CardOpacityValue.Text = $"{(int)CardOpacitySlider.Value}%";
+        CardOpacitySlider.ValueChanged += (_, e) =>
+        {
+            _state.CardBackgroundOpacity = (int)e.NewValue;
+            CardOpacityValue.Text = $"{_state.CardBackgroundOpacity}%";
+            _opacityChanged();
+        };
+        CardOpacitySlider.PreviewMouseLeftButtonUp += (_, _) => _save();
+        CardOpacitySlider.LostKeyboardFocus += (_, _) => _save();
         ThemePicker.SelectionChanged += Theme_Changed;
         StartupCheck.Click += Startup_Click;
         TrayCheck.Click += (_, _) => { _state.CloseToTray = TrayCheck.IsChecked == true; _save(); };
@@ -124,24 +124,6 @@ public partial class SettingsWindow : Window
         if (ThemePicker.SelectedItem is not string value) return;
         _state.Theme = value switch { "浅色" => "Light", "深色" => "Dark", _ => "System" };
         ThemeService.Apply(_state.Theme); _save();
-    }
-
-    private void SectionToggle_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is not ToggleButton toggle || toggle.Tag is not string sectionName) return;
-        var targetName = sectionName switch
-        {
-            "外观与图标" => "AppearanceSectionCard",
-            "桌面信息卡片" => "SystemInfoSectionCard",
-            "天气小组件" => "WeatherSectionCard",
-            "待办卡片" => "TodoSectionCard",
-            "启动与行为" => "BehaviorSectionCard",
-            "数据" => "DataSectionCard",
-            _ => ""
-        };
-        if (FindName(targetName) is UIElement content)
-            content.Visibility = toggle.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-        toggle.Content = $"{(toggle.IsChecked == true ? "⌄" : "›")}  {sectionName}";
     }
 
     private void UpdateIconSizeDescription(int size)
@@ -225,41 +207,26 @@ public partial class SettingsWindow : Window
     }
 
     private void Exit_Click(object sender, RoutedEventArgs e) { Close(); _exit(); }
-    private void Done_Click(object sender, RoutedEventArgs e)
+    private void Done_Click(object sender, RoutedEventArgs e) => Close();
+
+    protected override void OnKeyDown(KeyEventArgs e)
     {
-        _state.DesktopIconSize = (int)IconSizeSlider.Value;
+        base.OnKeyDown(e);
+        if (!e.Handled && e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            Close();
+        }
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
         _save();
-        Close();
-    }
-
-    private void CloseWindow_Click(object sender, RoutedEventArgs e) => Close();
-
-    private void MinimizeWindow_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
-
-    private void ZoomWindow_Click(object sender, RoutedEventArgs e) =>
-        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
-
-    private void TitleBar_MouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
-    {
-        if (e.ClickCount == 2)
+        if (_state.DesktopIconSize != (int)IconSizeSlider.Value)
         {
-            ZoomWindow_Click(sender, e);
-            return;
+            _state.DesktopIconSize = (int)IconSizeSlider.Value;
+            _save();
         }
-        if (e.ButtonState == System.Windows.Input.MouseButtonState.Pressed) DragMove();
-    }
-
-    private void ApplyAcrylicBackdrop()
-    {
-        try
-        {
-            var hwnd = new WindowInteropHelper(this).Handle;
-            var backdrop = DwmSystemBackdropAcrylic;
-            DwmSetWindowAttribute(hwnd, DwmwaSystemBackdropType, ref backdrop, sizeof(int));
-            var corners = DwmWindowCornerRound;
-            DwmSetWindowAttribute(hwnd, DwmwaWindowCornerPreference, ref corners, sizeof(int));
-        }
-        catch (DllNotFoundException) { }
-        catch (EntryPointNotFoundException) { }
+        base.OnClosed(e);
     }
 }

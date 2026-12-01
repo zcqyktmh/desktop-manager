@@ -9,8 +9,10 @@ namespace DesktopManager;
 public partial class BrowserBookmarkImportWindow : Window
 {
     private readonly IReadOnlyList<BrowserBookmarkSource> _sources;
-    private readonly HashSet<string> _selectedUrls = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _selectedUrls = new(StringComparer.Ordinal);
     private IReadOnlyList<ImportedBrowserBookmark> _entries = [];
+
+    private IReadOnlyList<ImportedBrowserBookmark> _visibleEntries = [];
 
     public IReadOnlyList<Bookmark> ImportedBookmarks { get; private set; } = [];
 
@@ -37,6 +39,7 @@ public partial class BrowserBookmarkImportWindow : Window
         catch (Exception ex)
         {
             _entries = [];
+            _visibleEntries = [];
             _selectedUrls.Clear();
             Rows.Children.Clear();
             Rows.Children.Add(new TextBlock
@@ -55,13 +58,13 @@ public partial class BrowserBookmarkImportWindow : Window
         if (Rows is null) return;
         Rows.Children.Clear();
         var query = SearchBox.Text.Trim();
-        var visible = _entries.Where(item => string.IsNullOrWhiteSpace(query) ||
+        _visibleEntries = _entries.Where(item => string.IsNullOrWhiteSpace(query) ||
             item.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
             item.Url.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
             item.Folder.Contains(query, StringComparison.CurrentCultureIgnoreCase)).ToArray();
 
         string? currentFolder = null;
-        foreach (var item in visible)
+        foreach (var item in _visibleEntries)
         {
             if (!string.Equals(currentFolder, item.Folder, StringComparison.Ordinal))
             {
@@ -77,17 +80,17 @@ public partial class BrowserBookmarkImportWindow : Window
                 VerticalContentAlignment = VerticalAlignment.Center
             };
             var text = new StackPanel();
-            text.Children.Add(new TextBlock { Text = item.Name, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis });
-            text.Children.Add(new TextBlock { Text = item.Url, FontSize = 10, Foreground = SecondaryBrush(), TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 0) });
+            text.Children.Add(new TextBlock { Text = item.Name, FontSize = 13, Foreground = (Brush)FindResource("PrimaryText"), TextTrimming = TextTrimming.CharacterEllipsis });
+            text.Children.Add(new TextBlock { Text = item.Url, FontSize = 12, Foreground = SecondaryBrush(), TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 0) });
             checkbox.Content = text;
             checkbox.Checked += SelectionChanged;
             checkbox.Unchecked += SelectionChanged;
             Rows.Children.Add(checkbox);
         }
 
-        if (visible.Length == 0)
+        if (_visibleEntries.Count == 0)
             Rows.Children.Add(new TextBlock { Text = "没有匹配的书签。", Margin = new Thickness(12), Foreground = SecondaryBrush() });
-        UpdateSelectionState(visible);
+        UpdateSelectionState();
     }
 
     private void SelectionChanged(object sender, RoutedEventArgs e)
@@ -101,24 +104,20 @@ public partial class BrowserBookmarkImportWindow : Window
         UpdateSelectionState();
     }
 
-    private void UpdateSelectionState(IReadOnlyCollection<ImportedBrowserBookmark>? visible = null)
+    private void UpdateSelectionState()
     {
-        var visibleItems = visible ?? _entries;
+        var visibleItems = _visibleEntries;
         var visibleSelected = visibleItems.Count(item => _selectedUrls.Contains(BrowserBookmarkImporter.NormalizeUrl(item.Url)));
         CountText.Text = $"已选 {_selectedUrls.Count} 个 · 当前列表 {visibleItems.Count} 个";
         ImportButton.IsEnabled = _selectedUrls.Count > 0;
-        SelectAllButton.Content = visibleItems.Count > 0 && visibleSelected == visibleItems.Count ? "清空" : "全选";
+        SelectAllButton.IsEnabled = visibleItems.Count > 0;
+        SelectAllButton.Content = visibleItems.Count > 0 && visibleSelected == visibleItems.Count ? "取消全选" : "全选当前列表";
     }
 
     private void SelectAll_Click(object sender, RoutedEventArgs e)
     {
-        var query = SearchBox.Text.Trim();
-        var visible = _entries.Where(item => string.IsNullOrWhiteSpace(query) ||
-            item.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
-            item.Url.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
-            item.Folder.Contains(query, StringComparison.CurrentCultureIgnoreCase)).ToArray();
-        var select = visible.Any(item => !_selectedUrls.Contains(BrowserBookmarkImporter.NormalizeUrl(item.Url)));
-        foreach (var item in visible)
+        var select = _visibleEntries.Any(item => !_selectedUrls.Contains(BrowserBookmarkImporter.NormalizeUrl(item.Url)));
+        foreach (var item in _visibleEntries)
         {
             var key = BrowserBookmarkImporter.NormalizeUrl(item.Url);
             if (select) _selectedUrls.Add(key);
@@ -141,8 +140,6 @@ public partial class BrowserBookmarkImportWindow : Window
             }).ToArray();
         DialogResult = true;
     }
-
-    private void Cancel_Click(object sender, RoutedEventArgs e) => DialogResult = false;
 
     private Brush SecondaryBrush() => (Brush)Application.Current.Resources["SecondaryText"];
 }

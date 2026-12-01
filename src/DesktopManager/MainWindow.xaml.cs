@@ -37,9 +37,9 @@ public partial class MainWindow : Window
     private readonly StartupService _startup = new();
     private readonly SystemMetricsService _systemMetrics = new();
     private readonly ShellDesktopHost _shellHost = new();
-    private readonly TaskbarVisibilityService _taskbarVisibility = new();
     private readonly AppState _state;
     private readonly Forms.NotifyIcon _trayIcon;
+    private System.Drawing.Icon? _applicationIcon;
     private bool _trayDisposed;
     private bool _allowExit;
     private bool _wallpaperRotationRunning;
@@ -82,8 +82,6 @@ public partial class MainWindow : Window
         };
         _state = _store.Load();
         DesktopItemDiscovery.WriteStartupStage($"ctor: state loaded groups=[{string.Join(",", _state.DesktopGroups)}] assignments={_state.DesktopAssignments.Count} dir={_store.DataDirectory}");
-        _taskbarVisibility.EnsureVisible();
-        DesktopItemDiscovery.WriteStartupStage("ctor: taskbar visible");
         _state.StartWithWindows = _startup.IsEnabled();
         ThemeService.Apply(_state.Theme);
         DesktopItemDiscovery.WriteStartupStage("ctor: theme applied");
@@ -116,11 +114,13 @@ public partial class MainWindow : Window
         var trayMenu = new Forms.ContextMenuStrip();
         trayMenu.Items.Add("显示桌面层", null, (_, _) => ShowDesktopLayer());
         trayMenu.Items.Add("管理书签", null, (_, _) => ShowBookmarkManager());
-        trayMenu.Items.Add("桌面分组", null, (_, _) => RefreshDesktop());
+        trayMenu.Items.Add("新建桌面分组…", null, (_, _) => CreateGroup());
+        trayMenu.Items.Add("刷新桌面项目", null, (_, _) => RefreshDesktop());
         trayMenu.Items.Add("设置", null, (_, _) => ShowSettings());
         trayMenu.Items.Add(new Forms.ToolStripSeparator());
         trayMenu.Items.Add("退出并恢复 Windows 桌面", null, (_, _) => ExitApplication());
-        _trayIcon = new Forms.NotifyIcon { Icon = System.Drawing.SystemIcons.Application, Text = "桌面管家", Visible = true, ContextMenuStrip = trayMenu };
+        _applicationIcon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
+        _trayIcon = new Forms.NotifyIcon { Icon = _applicationIcon ?? System.Drawing.SystemIcons.Application, Text = "桌面管家", Visible = true, ContextMenuStrip = trayMenu };
         _trayIcon.DoubleClick += (_, _) => ShowDesktopLayer();
         Closing += (_, e) =>
         {
@@ -136,14 +136,13 @@ public partial class MainWindow : Window
         _desktopClockTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _desktopClockTimer.Tick += (_, _) => UpdateDesktopClock();
         _desktopClockTimer.Start();
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => _taskbarVisibility.EnsureVisible();
     }
 
     private ContextMenu CreateDesktopMenu()
     {
         var menu = CreateMacContextMenu();
-        menu.Items.Add(MenuItem("添加网址", (_, _) => AddBookmark()));
-        menu.Items.Add(MenuItem("管理首页书签…", (_, _) => ShowBookmarkManager()));
+        menu.Items.Add(MenuItem("添加书签…", (_, _) => AddBookmark()));
+        menu.Items.Add(MenuItem("管理书签…", (_, _) => ShowBookmarkManager()));
         menu.Items.Add(new Separator());
         menu.Items.Add(MenuItem("新建桌面分组", (_, _) => CreateGroup()));
         menu.Items.Add(MenuItem("按文件类别自动分组", (_, _) => AutoGroupByFileCategory()));
@@ -162,92 +161,20 @@ public partial class MainWindow : Window
         return item;
     }
 
-    private ContextMenu CreateMacContextMenu()
-    {
-        var menu = new ContextMenu
-        {
-            Background = Brushes.Transparent,
-            BorderThickness = new Thickness(0),
-            Padding = new Thickness(0),
-            HasDropShadow = false,
-            SnapsToDevicePixels = true,
-            Template = CreateMacContextMenuTemplate()
-        };
-        menu.Resources[typeof(MenuItem)] = CreateMacMenuItemStyle();
-        menu.Resources[typeof(Separator)] = CreateMacMenuSeparatorStyle();
-        return menu;
-    }
+    private ContextMenu CreateMacContextMenu() =>
+        new() { Style = (Style)FindResource("DesktopContextMenu") };
 
-    private ControlTemplate CreateMacContextMenuTemplate()
-    {
-        var template = new ControlTemplate(typeof(ContextMenu));
-        var chrome = new FrameworkElementFactory(typeof(Border));
-        chrome.Name = "Chrome";
-        chrome.SetValue(Border.CornerRadiusProperty, new CornerRadius(12));
-        chrome.SetValue(Border.BackgroundProperty, IsDark()
-            ? new SolidColorBrush(Color.FromArgb(240, 40, 42, 47))
-            : new SolidColorBrush(Color.FromArgb(246, 250, 251, 253)));
-        chrome.SetValue(Border.BorderBrushProperty, IsDark()
-            ? new SolidColorBrush(Color.FromArgb(75, 255, 255, 255))
-            : new SolidColorBrush(Color.FromArgb(190, 255, 255, 255)));
-        chrome.SetValue(Border.BorderThicknessProperty, new Thickness(1));
-        chrome.SetValue(Border.PaddingProperty, new Thickness(5));
-        chrome.SetValue(Border.EffectProperty, new DropShadowEffect { BlurRadius = 20, ShadowDepth = 5, Direction = 270, Opacity = .22, Color = Colors.Black });
-        var items = new FrameworkElementFactory(typeof(ItemsPresenter));
-        chrome.AppendChild(items);
-        template.VisualTree = chrome;
-        return template;
-    }
-
-    private Style CreateMacMenuItemStyle()
-    {
-        var style = new Style(typeof(MenuItem));
-        style.Setters.Add(new Setter(Control.ForegroundProperty, PrimaryBrush()));
-        style.Setters.Add(new Setter(Control.FontSizeProperty, 12d));
-        style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(11, 7, 12, 7)));
-        style.Setters.Add(new Setter(Control.MarginProperty, new Thickness(1, 1, 1, 1)));
-        style.Setters.Add(new Setter(Control.BackgroundProperty, Brushes.Transparent));
-        style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(0)));
-        style.Setters.Add(new Setter(Control.TemplateProperty, CreateMacMenuItemTemplate()));
-        return style;
-    }
-
-    private ControlTemplate CreateMacMenuItemTemplate()
-    {
-        var template = new ControlTemplate(typeof(MenuItem));
-        var border = new FrameworkElementFactory(typeof(Border));
-        border.Name = "ItemChrome";
-        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(7));
-        border.SetBinding(Border.BackgroundProperty, new System.Windows.Data.Binding("Background") { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
-        border.SetValue(Border.PaddingProperty, new Thickness(11, 7, 12, 7));
-        var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
-        presenter.SetValue(ContentPresenter.ContentSourceProperty, "Header");
-        presenter.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Stretch);
-        presenter.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
-        border.AppendChild(presenter);
-        template.VisualTree = border;
-        var hover = new Trigger { Property = System.Windows.Controls.MenuItem.IsHighlightedProperty, Value = true };
-        hover.Setters.Add(new Setter(Border.BackgroundProperty, IsDark()
-            ? new SolidColorBrush(Color.FromArgb(55, 255, 255, 255))
-            : new SolidColorBrush(Color.FromArgb(225, 229, 235, 243)), "ItemChrome"));
-        template.Triggers.Add(hover);
-        var disabled = new Trigger { Property = System.Windows.Controls.MenuItem.IsEnabledProperty, Value = false };
-        disabled.Setters.Add(new Setter(Control.ForegroundProperty, SecondaryBrush()));
-        template.Triggers.Add(disabled);
-        return template;
-    }
-
-    private static Style CreateMacMenuSeparatorStyle()
-    {
-        var style = new Style(typeof(Separator));
-        style.Setters.Add(new Setter(FrameworkElement.HeightProperty, 1d));
-        style.Setters.Add(new Setter(FrameworkElement.MarginProperty, new Thickness(9, 4, 9, 4)));
-        style.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(Color.FromArgb(55, 110, 118, 130))));
-        return style;
-    }
+    private readonly Dictionary<string,string> _todoDrafts = new();
+    private string? _renderedWeatherCity;
 
     private void RenderDesktop()
     {
+        var previousTemperature = _weatherTemperatureValue?.Text;
+        var previousDescription = _weatherDescriptionValue?.Text;
+        var previousDetails = _weatherDetailsValue?.Text;
+        var previousUpdated = _weatherUpdatedValue?.Text;
+        var previousCity = _weatherCityValue?.Text;
+        var previousIcon = _weatherIconHost;
         DesktopSurface.Children.Clear();
         _selectedTiles.Clear();
         _systemInfoValues.Clear();
@@ -466,6 +393,22 @@ public partial class MainWindow : Window
                 weatherLayout.Top = _state.SystemInfoCardEnabled ? Math.Max(0, _state.SystemInfoCardLayout.Top) : 20;
             }
             var weatherCard = CreateWeatherCard(groupCanvas, weatherLayout);
+            if (_renderedWeatherCity == _state.WeatherCity && previousTemperature != null)
+            {
+                _weatherTemperatureValue!.Text = previousTemperature;
+                _weatherDescriptionValue!.Text = previousDescription;
+                _weatherDetailsValue!.Text = previousDetails;
+                _weatherUpdatedValue!.Text = previousUpdated;
+                _weatherCityValue!.Text = previousCity;
+                if (previousIcon != null && _weatherIconHost != null)
+                {
+                    var icon = previousIcon.Child;
+                    previousIcon.Child = null;
+                    _weatherIconHost.Child = icon;
+                    _weatherIconHost.Background = previousIcon.Background;
+                }
+            }
+            _renderedWeatherCity = _state.WeatherCity;
             Canvas.SetLeft(weatherCard, weatherLayout.Left);
             Canvas.SetTop(weatherCard, weatherLayout.Top);
             Panel.SetZIndex(weatherCard, ++_groupZOrder);
@@ -553,22 +496,13 @@ public partial class MainWindow : Window
         panel.Drop += (_, e) =>
         {
             _activeGroup = name;
-            if (e.Data.GetDataPresent(DesktopItemDragFormat) && e.Data.GetData(DesktopItemDragFormat) is string path)
+            if (e.Data.GetDataPresent(DesktopItemDragFormat))
             {
-                var allPaths = e.Data.GetDataPresent(DataFormats.FileDrop) && e.Data.GetData(DataFormats.FileDrop) is string[] multi && multi.Length > 0
-                    ? multi
-                    : new[] { path };
-                var targetFolder = e.OriginalSource is DependencyObject source ? FindDesktopFolderTile(source) : null;
-                var targetFolderItem = targetFolder?.Tag as DesktopItem;
-                foreach (var currentPath in allPaths)
-                {
-                    var draggedItem = _desktopItems.GetItems(_state).FirstOrDefault(item => string.Equals(item.Path, currentPath, StringComparison.OrdinalIgnoreCase));
-                    if (draggedItem is null) continue;
-                    if (targetFolderItem is not null && !string.Equals(targetFolderItem.Path, draggedItem.Path, StringComparison.OrdinalIgnoreCase))
-                        MoveIntoDesktopFolder(draggedItem, targetFolderItem);
-                    else
-                        MoveDesktopItem(draggedItem, name);
-                }
+                // A folder tile handles its own drop. Dropping on the panel only changes group membership.
+                var paths = GetDroppedPaths(e.Data).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                foreach (var draggedItem in _desktopItems.GetItems(_state).Where(item => paths.Contains(item.Path)))
+                    _state.DesktopAssignments[DesktopItemDiscovery.Normalize(draggedItem.Path)] = name;
+                if (paths.Count > 0) SaveAndRender();
             }
             else if (e.Data.GetDataPresent(BookmarkDragFormat) && e.Data.GetData(BookmarkDragFormat) is string bookmarkId &&
                      Guid.TryParse(bookmarkId, out var parsedId) && _state.Bookmarks.FirstOrDefault(bookmark => bookmark.Id == parsedId) is { } bookmark)
@@ -591,12 +525,7 @@ public partial class MainWindow : Window
         var layout = new Grid();
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        var header = new DockPanel { Margin = new Thickness(18, 0, 18, 7), LastChildFill = false, Background = Brushes.Transparent };
-        var title = new TextBlock { Text = "⠿  " + name, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = PrimaryBrush(), VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.SizeAll };
-        header.Children.Add(title);
-        var count = new TextBlock { Text = cardItems.ToString(), FontSize = 10, Foreground = SecondaryBrush(), Margin = new Thickness(7, 1, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-        header.Children.Add(count);
-        var more = new Button { Content = "···", Width = 30, Height = 28, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Foreground = SecondaryBrush(), Padding = new Thickness(0), Cursor = Cursors.Hand, ToolTip = "分组操作", Template = RoundedButtonTemplate(14) };
+        var more = CardActionButton("\uE712", "分组操作");
         more.ContextMenu = CreateMacContextMenu();
         more.ContextMenu.Items.Add(MenuItem("添加书签…", (_, _) => AddBookmark(name)));
         more.ContextMenu.Items.Add(MenuItem("引入浏览器书签…", (_, _) => ImportBrowserBookmarks(name)));
@@ -621,17 +550,17 @@ public partial class MainWindow : Window
             more.ContextMenu.Items.Add(MenuItem("重命名分组", (_, _) => RenameGroup(name)));
             more.ContextMenu.Items.Add(MenuItem("删除分组", (_, _) => DeleteGroup(name)));
         }
+        more.ContextMenu.PlacementTarget = more;
+        more.ContextMenu.Placement = PlacementMode.Bottom;
         more.Click += (_, _) => more.ContextMenu.IsOpen = true;
-        DockPanel.SetDock(more, Dock.Right);
-        header.Children.Add(more);
+        var header = CardHeader(name, isBookmarkCard ? "\uE734" : "\uE8B7", more, panel, groupCanvas, groupLayout, cardItems);
+        header.Margin = new Thickness(10, 0, 10, 7);
         layout.Children.Add(header);
-        Grid.SetRow(header, 0);
-        EnableGroupDragging(title, panel, groupCanvas, groupLayout);
 
         UIElement body;
         if (cardItems == 0)
         {
-            body = new TextBlock { Text = "右键桌面项目可将它移入此分组。", FontSize = 10, Foreground = SecondaryBrush(), Margin = new Thickness(3, 6, 3, 8) };
+            body = new TextBlock { Text = isBookmarkCard ? "从右上角菜单添加书签" : "将桌面项目拖到这里", FontSize = 12, Foreground = SecondaryBrush(), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(10, 8, 10, 8) };
         }
         else
         {
@@ -695,6 +624,54 @@ public partial class MainWindow : Window
         AddResizeGrip(content, panel, groupCanvas, groupLayout, ResizeAnchor.BottomRight);
         panel.Child = content;
         return panel;
+    }
+
+    private Button CardActionButton(string glyph, string label)
+    {
+        var button = new Button
+        {
+            Content = glyph, FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 15,
+            Width = 30, Height = 28, Padding = new Thickness(0), Cursor = Cursors.Hand,
+            BorderThickness = new Thickness(0), Background = Brushes.Transparent,
+            Foreground = SecondaryBrush(), ToolTip = label, Template = RoundedButtonTemplate(7)
+        };
+        System.Windows.Automation.AutomationProperties.SetName(button, label);
+        return button;
+    }
+
+    private Grid CardHeader(string name, string glyph, Button action, Border panel, Canvas canvas,
+        DesktopGroupLayout savedLayout, int? count = null)
+    {
+        var header = new Grid { Margin = new Thickness(3, 0, 3, 7) };
+        header.ColumnDefinitions.Add(new ColumnDefinition());
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var handle = new DockPanel { Background = Brushes.Transparent, Cursor = Cursors.SizeAll, ToolTip = $"{name} · 拖动以移动卡片" };
+        handle.Children.Add(new TextBlock
+        {
+            Text = glyph, FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 15,
+            Foreground = (Brush)Application.Current.Resources["AccentBrush"],
+            Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center
+        });
+        if (count is int total)
+        {
+            var counter = new TextBlock
+            {
+                Text = total.ToString(), FontSize = 11, Foreground = SecondaryBrush(),
+                Margin = new Thickness(6, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center
+            };
+            DockPanel.SetDock(counter, Dock.Right);
+            handle.Children.Add(counter);
+        }
+        handle.Children.Add(new TextBlock
+        {
+            Text = name, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = PrimaryBrush(),
+            TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center
+        });
+        EnableGroupDragging(handle, panel, canvas, savedLayout);
+        header.Children.Add(handle);
+        Grid.SetColumn(action, 1);
+        header.Children.Add(action);
+        return header;
     }
 
     private void AddResizeGrip(Grid content, Border panel, Canvas canvas, DesktopGroupLayout layout, ResizeAnchor anchor)
@@ -1130,7 +1107,7 @@ public partial class MainWindow : Window
         var displayIconSize = listMode ? 30 : iconSize;
         var tileWidth = listMode ? listWidth : GetDesktopTileWidth();
         var tileHeight = listMode ? 46 : GetDesktopTileHeight();
-        var tile = new Border { Tag = item, Width = tileWidth, Height = tileHeight, Margin = new Thickness(1), Padding = new Thickness(2), CornerRadius = new CornerRadius(12), Background = Brushes.Transparent, Cursor = Cursors.Hand };
+        var tile = new Border { Tag = item, Width = tileWidth, Height = tileHeight, Margin = new Thickness(1), BorderThickness = new Thickness(1), Padding = new Thickness(1), CornerRadius = new CornerRadius(12), Background = Brushes.Transparent, Cursor = Cursors.Hand };
         Point dragStart = default;
         tile.PreviewMouseLeftButtonDown += (_, e) => dragStart = e.GetPosition(tile);
         tile.PreviewMouseMove += (_, e) =>
@@ -1139,12 +1116,12 @@ public partial class MainWindow : Window
             var current = e.GetPosition(tile);
             if (Math.Abs(current.X - dragStart.X) < SystemParameters.MinimumHorizontalDragDistance &&
                 Math.Abs(current.Y - dragStart.Y) < SystemParameters.MinimumVerticalDragDistance) return;
-            var dragPaths = _selectedTiles.Contains(tile) && _selectedPaths.Count > 1
-                ? SelectedItems().Select(target => target.Path).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
-                : new[] { item.Path };
+            var selection = _selectedTiles.Contains(tile) && _selectedPaths.Count > 1 ? SelectedItems() : new[] { item };
+            if (selection.Count == 0) return;
             var payload = new DataObject();
-            payload.SetData(DesktopItemDragFormat, dragPaths[0]);
-            payload.SetData(DataFormats.FileDrop, dragPaths);
+            payload.SetData(DesktopItemDragFormat, selection.Select(x => x.Path).ToArray(), false);
+            var files = selection.Where(x => !x.IsVirtual && !x.IsTaskbarShortcut).Select(x => x.Path).ToArray();
+            if (files.Length > 0) payload.SetData(DataFormats.FileDrop, files);
             DragDrop.DoDragDrop(tile, payload, DragDropEffects.Move);
         };
         if (!item.IsVirtual && Directory.Exists(item.Path))
@@ -1152,38 +1129,25 @@ public partial class MainWindow : Window
             tile.AllowDrop = true;
             tile.DragOver += (_, e) =>
             {
-                var draggedPath = e.Data.GetDataPresent(DesktopItemDragFormat) ? e.Data.GetData(DesktopItemDragFormat) as string : null;
-                var isSelf = string.Equals(draggedPath, item.Path, StringComparison.OrdinalIgnoreCase);
-                var valid = !isSelf && (draggedPath is not null || e.Data.GetDataPresent(DataFormats.FileDrop));
+                var valid = (e.AllowedEffects & DragDropEffects.Move) != 0 &&
+                    GetDroppedPaths(e.Data).Any(path => !string.Equals(path, item.Path, StringComparison.OrdinalIgnoreCase));
                 e.Effects = valid ? DragDropEffects.Move : DragDropEffects.None;
-                tile.BorderBrush = valid ? DropTargetBrush() : Brushes.Transparent;
-                tile.BorderThickness = valid ? new Thickness(1.5) : new Thickness(0);
+                tile.BorderBrush = valid ? DropTargetBrush() : _selectedTiles.Contains(tile) ? SelectedBorderBrush() : Brushes.Transparent;
                 e.Handled = true;
             };
-            tile.DragLeave += (_, _) => { tile.BorderBrush = Brushes.Transparent; tile.BorderThickness = new Thickness(0); };
+            tile.DragLeave += (_, _) => SetTileSelected(tile, _selectedTiles.Contains(tile));
             tile.Drop += (_, e) =>
             {
                 try
                 {
-                    if (e.Data.GetDataPresent(DesktopItemDragFormat) && e.Data.GetData(DesktopItemDragFormat) is string draggedPath)
-                    {
-                        var sourceItem = _desktopItems.GetItems(_state).FirstOrDefault(candidate => string.Equals(candidate.Path, draggedPath, StringComparison.OrdinalIgnoreCase));
-                        if (sourceItem is not null && !string.Equals(sourceItem.Path, item.Path, StringComparison.OrdinalIgnoreCase))
-                            MoveIntoDesktopFolder(sourceItem, item);
-                    }
-                    else if (e.Data.GetDataPresent(DataFormats.FileDrop) && e.Data.GetData(DataFormats.FileDrop) is string[] paths)
-                    {
-                        foreach (var sourcePath in paths.Where(path => File.Exists(path) || Directory.Exists(path)))
-                            MovePathIntoFolder(sourcePath, item.Path);
-                        SaveAndRender();
-                    }
+                    e.Handled = true;
+                    e.Effects = (e.AllowedEffects & DragDropEffects.Move) != 0 && MoveDroppedFilesIntoFolder(e.Data, item)
+                        ? DragDropEffects.Move : DragDropEffects.None;
                 }
                 finally
                 {
-                    tile.BorderBrush = Brushes.Transparent;
-                    tile.BorderThickness = new Thickness(0);
+                    SetTileSelected(tile, _selectedTiles.Contains(tile));
                 }
-                e.Handled = true;
             };
         }
         var nativeIcon = DesktopItemIconService.GetIcon(item.Path);
@@ -1204,7 +1168,7 @@ public partial class MainWindow : Window
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.Children.Add(itemIcon);
-            var name = new TextBlock { Text = item.Name, FontSize = 11, Foreground = PrimaryBrush(), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 8, 0) };
+            var name = new TextBlock { Text = item.Name, FontSize = 12, Foreground = PrimaryBrush(), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 8, 0) };
             Grid.SetColumn(name, 1);
             row.Children.Add(name);
             var kind = new TextBlock { Text = item.Kind, FontSize = 9, Foreground = SecondaryBrush(), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 3, 0) };
@@ -1216,7 +1180,7 @@ public partial class MainWindow : Window
         {
             var stack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             stack.Children.Add(itemIcon);
-            stack.Children.Add(new TextBlock { Text = item.Name, FontSize = 9.5, Foreground = PrimaryBrush(), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 3, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = tileWidth - 6 });
+            stack.Children.Add(TileCaption(item.Name, tileWidth));
             content = stack;
         }
         tile.Child = content;
@@ -1283,7 +1247,7 @@ public partial class MainWindow : Window
             else
                 menu.Items.Add(MenuItem("删除", (_, _) =>
                 {
-                    DeleteDesktopItems(GetContextTargets(item).Where(target => !target.IsVirtual).ToArray());
+                    DeleteDesktopItems(GetContextTargets(item));
                 }));
         }
         tile.ContextMenu = menu;
@@ -1295,22 +1259,20 @@ public partial class MainWindow : Window
         return tile;
     }
 
+    private TextBlock TileCaption(string name, double tileWidth) => new()
+    {
+        Text = name, FontSize = 11, LineHeight = 14, LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+        MaxHeight = 28, MaxWidth = tileWidth - 8, Margin = new Thickness(0, 3, 0, 0),
+        Foreground = PrimaryBrush(), TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap,
+        TextTrimming = TextTrimming.CharacterEllipsis, HorizontalAlignment = HorizontalAlignment.Center
+    };
+
     private double GetDesktopTileWidth() => Math.Max(76, Math.Clamp(_state.DesktopIconSize, 32, 80) + 36);
 
     private void SetTileSelected(Border tile, bool selected)
     {
-        if (selected)
-        {
-            tile.Background = SelectedBrush();
-            tile.BorderBrush = SelectedBorderBrush();
-            tile.BorderThickness = new Thickness(1.5);
-        }
-        else
-        {
-            tile.Background = Brushes.Transparent;
-            tile.BorderBrush = Brushes.Transparent;
-            tile.BorderThickness = new Thickness(0);
-        }
+        tile.Background = selected ? SelectedBrush() : tile.IsMouseOver ? HoverBrush() : Brushes.Transparent;
+        tile.BorderBrush = selected ? SelectedBorderBrush() : Brushes.Transparent;
     }
 
     private void SelectTile(Border tile)
@@ -1451,7 +1413,7 @@ public partial class MainWindow : Window
 
     private void DeleteDesktopItems(IReadOnlyList<DesktopItem> targets)
     {
-        targets = targets.Where(target => !target.IsVirtual).ToArray();
+        targets = targets.Where(target => !target.IsVirtual && !target.IsTaskbarShortcut).ToArray();
         if (targets.Count == 0) return;
         var first = targets[0];
         if (!File.Exists(first.Path) && !Directory.Exists(first.Path))
@@ -1460,8 +1422,8 @@ public partial class MainWindow : Window
             RenderDesktop();
             return;
         }
-        var names = string.Join("、", targets.Select(t => t.Name));
-        if (targets.Count > 1) names = $"等 {targets.Count} 个项目";
+        var names = string.Join("、", targets.Take(4).Select(t => t.Name));
+        if (targets.Count > 4) names += $" 等 {targets.Count} 个项目";
         if (MessageBox.Show($"要将“{names}”移到回收站吗？", "删除桌面项目", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
             return;
 
@@ -1739,7 +1701,7 @@ public partial class MainWindow : Window
 
         var dialog = new BrowserBookmarkImportWindow(sources) { Owner = this };
         if (dialog.ShowDialog() != true || dialog.ImportedBookmarks.Count == 0) return;
-        var knownUrls = new HashSet<string>(_state.Bookmarks.Select(item => BrowserBookmarkImporter.NormalizeUrl(item.Url)), StringComparer.OrdinalIgnoreCase);
+        var knownUrls = new HashSet<string>(_state.Bookmarks.Select(item => BrowserBookmarkImporter.NormalizeUrl(item.Url)), StringComparer.Ordinal);
         var imported = 0;
         var duplicates = 0;
         foreach (var bookmark in dialog.ImportedBookmarks)
@@ -1750,7 +1712,6 @@ public partial class MainWindow : Window
                 continue;
             }
             bookmark.Group = group;
-            bookmark.ShowOnHome = true;
             _state.Bookmarks.Add(bookmark);
             imported++;
         }
@@ -1792,7 +1753,7 @@ public partial class MainWindow : Window
 
     private void ShowSettings()
     {
-        var window = new SettingsWindow(_state, _startup, _store, SaveState, ExitApplication, path => RootSurface.Background = CreateDesktopWallpaperBrush(path)) { Owner = this, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        var window = new SettingsWindow(_state, _startup, _store, SaveState, ExitApplication, path => RootSurface.Background = CreateDesktopWallpaperBrush(path), UpdateCardOpacity) { Owner = this, WindowStartupLocation = WindowStartupLocation.CenterOwner };
         window.ShowDialog();
         ThemeService.Apply(_state.Theme);
         RootSurface.Background = CreateDesktopWallpaperBrush(_state.WallpaperPath);
@@ -1811,9 +1772,7 @@ public partial class MainWindow : Window
             Height = savedLayout.Height,
             Padding = new Thickness(14),
             CornerRadius = new CornerRadius(21),
-            Background = new SolidColorBrush(IsDark()
-                ? Color.FromArgb(226, 31, 33, 39)
-                : Color.FromArgb(224, 250, 251, 253)),
+            Background = PanelBrush(),
             BorderBrush = PanelBorderBrush(),
             BorderThickness = new Thickness(.6),
             Effect = CardShadow(),
@@ -1828,14 +1787,9 @@ public partial class MainWindow : Window
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
         // 标题栏：拖动 + 设置入口
-        var header = new DockPanel { LastChildFill = false, Margin = new Thickness(3, 0, 3, 8) };
-        var title = new TextBlock { Text = "⠿  待办", FontFamily = new FontFamily("Microsoft YaHei UI"), FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = PrimaryBrush(), Cursor = Cursors.SizeAll, VerticalAlignment = VerticalAlignment.Center };
-        header.Children.Add(title);
-        var more = new Button { Content = "···", Width = 30, Height = 28, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Foreground = SecondaryBrush(), Padding = new Thickness(0), Cursor = Cursors.Hand, ToolTip = "待办卡片设置", Template = RoundedButtonTemplate(14) };
+        var more = CardActionButton("\uE713", "待办卡片设置");
         more.Click += (_, _) => ShowSettings();
-        DockPanel.SetDock(more, Dock.Right);
-        header.Children.Add(more);
-        EnableGroupDragging(title, panel, canvas, savedLayout);
+        var header = CardHeader("待办", "\uE9D5", more, panel, canvas, savedLayout);
         root.Children.Add(header);
 
         // 主体：两个区域（个人 / 组织），各含输入行 + 列表
@@ -1896,6 +1850,8 @@ public partial class MainWindow : Window
             BorderThickness = new Thickness(.7),
             VerticalContentAlignment = VerticalAlignment.Center
         };
+        input.Text = _todoDrafts.GetValueOrDefault(category, "");
+        input.TextChanged += (_, _) => _todoDrafts[category] = input.Text;
         var categoryLabel = category == "personal" ? "个人" : "组织";
         System.Windows.Controls.ToolTipService.SetToolTip(input, $"输入{categoryLabel}待办后回车或点 + 添加");
         var addButton = new Button
@@ -2056,14 +2012,9 @@ public partial class MainWindow : Window
         var grid = new Grid();
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        var header = new DockPanel { LastChildFill = false, Margin = new Thickness(3, 0, 3, 8) };
-        var title = new TextBlock { Text = "⠿  系统状态", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = PrimaryBrush(), Cursor = Cursors.SizeAll, VerticalAlignment = VerticalAlignment.Center };
-        header.Children.Add(title);
-        var more = new Button { Content = "···", Width = 30, Height = 28, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Foreground = SecondaryBrush(), Padding = new Thickness(0), Cursor = Cursors.Hand, ToolTip = "信息卡片设置", Template = RoundedButtonTemplate(14) };
+        var more = CardActionButton("\uE713", "系统卡片设置");
         more.Click += (_, _) => ShowSettings();
-        DockPanel.SetDock(more, Dock.Right);
-        header.Children.Add(more);
-        EnableGroupDragging(title, panel, canvas, savedLayout);
+        var header = CardHeader("系统状态", "\uE950", more, panel, canvas, savedLayout);
         grid.Children.Add(header);
 
         var rows = new StackPanel { Margin = new Thickness(5, 0, 5, 2), VerticalAlignment = VerticalAlignment.Top };
@@ -2116,14 +2067,9 @@ public partial class MainWindow : Window
         var root = new Grid();
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        var header = new DockPanel { LastChildFill = false, Margin = new Thickness(3, 0, 3, 5) };
-        var title = new TextBlock { Text = "⠿  天气", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = PrimaryBrush(), Cursor = Cursors.SizeAll, VerticalAlignment = VerticalAlignment.Center };
-        header.Children.Add(title);
-        var refresh = new Button { Content = "↻", Width = 30, Height = 28, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Foreground = SecondaryBrush(), Padding = new Thickness(0), Cursor = Cursors.Hand, ToolTip = "刷新天气", Template = RoundedButtonTemplate(14) };
+        var refresh = CardActionButton("\uE72C", "刷新天气");
         refresh.Click += async (_, _) => await RefreshWeatherAsync();
-        DockPanel.SetDock(refresh, Dock.Right);
-        header.Children.Add(refresh);
-        EnableGroupDragging(title, panel, canvas, savedLayout);
+        var header = CardHeader("天气", "\uE706", refresh, panel, canvas, savedLayout);
         root.Children.Add(header);
 
         var body = new Grid { Margin = new Thickness(8, 5, 8, 0) };
@@ -2346,7 +2292,7 @@ public partial class MainWindow : Window
         var name = PromptForText("新建桌面分组", "分组名称", "", new System.Windows.Point(mp.X, mp.Y));
         if (string.IsNullOrWhiteSpace(name)) return;
         name = name.Trim();
-        if (name.Equals("未分组", StringComparison.OrdinalIgnoreCase) || _state.DesktopGroups.Contains(name, StringComparer.CurrentCultureIgnoreCase))
+        if (name is "未分组" or "常用网址" || _state.DesktopGroups.Contains(name, StringComparer.CurrentCultureIgnoreCase))
         { MessageBox.Show("这个分组名称已存在。", "桌面管家", MessageBoxButton.OK, MessageBoxImage.Information); return; }
         _state.DesktopGroups.Add(name);
         SaveAndRender();
@@ -2356,7 +2302,7 @@ public partial class MainWindow : Window
     {
         var name = PromptForText("重命名桌面分组", "新的分组名称", oldName)?.Trim();
         if (string.IsNullOrWhiteSpace(name) || name.Equals(oldName, StringComparison.OrdinalIgnoreCase)) return;
-        if (name.Equals("未分组", StringComparison.OrdinalIgnoreCase) || _state.DesktopGroups.Contains(name, StringComparer.CurrentCultureIgnoreCase))
+        if (name is "未分组" or "常用网址" || _state.DesktopGroups.Contains(name, StringComparer.CurrentCultureIgnoreCase))
         { MessageBox.Show("这个分组名称已存在。", "桌面管家", MessageBoxButton.OK, MessageBoxImage.Information); return; }
         var index = _state.DesktopGroups.IndexOf(oldName);
         if (index >= 0) _state.DesktopGroups[index] = name;
@@ -2364,8 +2310,9 @@ public partial class MainWindow : Window
             _state.GroupLayouts[name] = groupLayout;
         if (_state.GroupDisplayModes.Remove(oldName, out var displayMode))
             _state.GroupDisplayModes[name] = displayMode;
-        foreach (var path in _state.DesktopAssignments.Keys.ToArray())
-            if (_state.DesktopAssignments[path].Equals(oldName, StringComparison.OrdinalIgnoreCase)) _state.DesktopAssignments[path] = name;
+        var layer = _state.CardZOrder.FindIndex(key => string.Equals(key, $"group:{oldName}", StringComparison.OrdinalIgnoreCase));
+        if (layer >= 0) _state.CardZOrder[layer] = $"group:{name}";
+        ReassignGroupItems(oldName, name);
         SaveAndRender();
     }
 
@@ -2375,10 +2322,21 @@ public partial class MainWindow : Window
         _state.DesktopGroups.Remove(name);
         _state.GroupLayouts.Remove(name);
         _state.GroupDisplayModes.Remove(name);
-        foreach (var path in _state.DesktopAssignments.Keys.ToArray())
-            if (_state.DesktopAssignments[path].Equals(name, StringComparison.OrdinalIgnoreCase))
-                _state.DesktopAssignments[path] = "未分组";
+        _state.CardZOrder.RemoveAll(key => string.Equals(key, $"group:{name}", StringComparison.OrdinalIgnoreCase));
+        ReassignGroupItems(name, "未分组");
         SaveAndRender();
+    }
+
+    private void ReassignGroupItems(string oldName, string destination)
+    {
+        foreach (var path in _state.DesktopAssignments.Keys.ToArray())
+            if (string.Equals(_state.DesktopAssignments[path], oldName, StringComparison.OrdinalIgnoreCase))
+                _state.DesktopAssignments[path] = destination;
+        foreach (var bookmark in _state.Bookmarks)
+            if (string.Equals(bookmark.Group, oldName, StringComparison.OrdinalIgnoreCase))
+                bookmark.Group = destination;
+        if (string.Equals(_activeGroup, oldName, StringComparison.OrdinalIgnoreCase))
+            _activeGroup = destination;
     }
 
     private void SetGroupDisplayMode(string group, string mode)
@@ -2406,14 +2364,6 @@ public partial class MainWindow : Window
         SaveAndRender();
     }
 
-    private static Border? FindDesktopFolderTile(DependencyObject source)
-    {
-        for (var current = source; current is not null; current = VisualTreeHelper.GetParent(current))
-            if (current is Border tile && tile.Tag is DesktopItem desktopItem && Directory.Exists(desktopItem.Path))
-                return tile;
-        return null;
-    }
-
     private static T? FindVisualAncestor<T>(DependencyObject source) where T : DependencyObject
     {
         for (var current = source; current is not null; current = VisualTreeHelper.GetParent(current))
@@ -2421,26 +2371,75 @@ public partial class MainWindow : Window
         return null;
     }
 
-    private void MoveIntoDesktopFolder(DesktopItem source, DesktopItem folder)
+    private static string[] GetDroppedPaths(IDataObject data)
     {
-        if (!Directory.Exists(folder.Path)) return;
-        try
+        if (data.GetData(DesktopItemDragFormat, false) is string[] internalPaths) return internalPaths;
+        if (data.GetDataPresent(DataFormats.FileDrop) && data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } paths)
+            return paths;
+        return data.GetData(DesktopItemDragFormat) is string path ? [path] : [];
+    }
+
+    private bool MoveDroppedFilesIntoFolder(IDataObject data, DesktopItem folder)
+    {
+        var paths = GetDroppedPaths(data);
+        HashSet<string>? protectedPaths = null;
+        if (data.GetDataPresent(DesktopItemDragFormat))
+            protectedPaths = _desktopItems.GetItems(_state).Where(item => item.IsVirtual || item.IsTaskbarShortcut)
+                .Select(item => item.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var moved = MovePathsIntoFolder(paths, folder.Path, protectedPaths, out var failures);
+        if (moved.Count > 0)
         {
-            MovePathIntoFolder(source.Path, folder.Path);
-            _state.DesktopAssignments.Remove(DesktopItemDiscovery.Normalize(source.Path));
+            foreach (var path in moved)
+            {
+                var key = DesktopItemDiscovery.Normalize(path);
+                _state.DesktopAssignments.Remove(key);
+                _selectedPaths.Remove(key);
+            }
             SaveAndRender();
         }
-        catch (Exception ex)
+        if (failures.Count > 0)
         {
-            MessageBox.Show($"无法将“{source.Name}”移动到“{folder.Name}”：\n{ex.Message}", "移动失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+            var details = string.Join("\n", failures.Take(6));
+            if (failures.Count > 6) details += $"\n另有 {failures.Count - 6} 项未移动。";
+            MessageBox.Show($"已移入“{folder.Name}” {moved.Count} 项，未移动 {failures.Count} 项。\n\n{details}",
+                "移动结果", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
+        // A drag source may remove its originals after a Move result. Never acknowledge
+        // the whole selection as moved when any original was left behind.
+        return moved.Count > 0 && failures.Count == 0;
+    }
+
+    private static List<string> MovePathsIntoFolder(IEnumerable<string> paths, string folder, HashSet<string>? protectedPaths, out List<string> failures)
+    {
+        var moved = new List<string>();
+        failures = [];
+        foreach (var path in paths.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (protectedPaths?.Contains(path) == true)
+            {
+                failures.Add($"{Path.GetFileName(path)}：系统项目或任务栏快捷方式只能调整分组。");
+                continue;
+            }
+            try
+            {
+                MovePathIntoFolder(path, folder);
+                moved.Add(path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException)
+            {
+                failures.Add($"{Path.GetFileName(path)}：{ex.Message}");
+            }
+        }
+        return moved;
     }
 
     private static void MovePathIntoFolder(string sourcePath, string destinationFolder)
     {
         var sourceFullPath = Path.GetFullPath(sourcePath);
         var destinationFullPath = Path.GetFullPath(destinationFolder);
-        if (string.Equals(sourceFullPath.TrimEnd(Path.DirectorySeparatorChar), destinationFullPath.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase)) return;
+        if (string.Equals(sourceFullPath.TrimEnd(Path.DirectorySeparatorChar), destinationFullPath.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
+            throw new IOException("不能将文件夹移动到自身。");
         if (Directory.Exists(sourceFullPath) && destinationFullPath.StartsWith(sourceFullPath.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             throw new IOException("不能将文件夹移动到它自身的子文件夹中。");
         var destinationPath = Path.Combine(destinationFullPath, Path.GetFileName(sourceFullPath));
@@ -2455,38 +2454,37 @@ public partial class MainWindow : Window
     {
         var items = _desktopItems.GetItems(_state);
         if (items.Count == 0) return;
+        ApplyFileCategories(items);
+        SaveAndRender();
+    }
 
-        var categories = new[] { "文件夹", "应用程序", "文档", "图片", "视频", "音频", "压缩包", "其他文件" };
-        foreach (var category in categories)
-        {
-            if (!_state.DesktopGroups.Contains(category, StringComparer.CurrentCultureIgnoreCase))
-                _state.DesktopGroups.Add(category);
-        }
-
+    private void ApplyFileCategories(IReadOnlyList<DesktopItem> items)
+    {
+        var counts = new Dictionary<string, int>();
         foreach (var item in items)
         {
             var category = GetFileCategory(item);
             _state.DesktopAssignments[DesktopItemDiscovery.Normalize(item.Path)] = category;
+            counts[category] = counts.GetValueOrDefault(category) + 1;
         }
 
-        var categoryCounts = items.GroupBy(item => GetFileCategory(item), StringComparer.CurrentCultureIgnoreCase)
-            .ToDictionary(group => group.Key, group => group.Count(), StringComparer.CurrentCultureIgnoreCase);
+        var categories = new[] { "文件夹", "应用程序", "文档", "图片", "视频", "音频", "压缩包", "其他文件" }
+            .Where(counts.ContainsKey).ToArray();
         foreach (var category in categories)
         {
-            if (!categoryCounts.TryGetValue(category, out var count) || count == 0) continue;
+            if (!_state.DesktopGroups.Contains(category, StringComparer.CurrentCultureIgnoreCase))
+                _state.DesktopGroups.Add(category);
 
             var layout = _state.GroupLayouts.TryGetValue(category, out var existing)
                 ? existing
                 : _state.GroupLayouts[category] = new DesktopGroupLayout();
             var columns = Math.Clamp((int)((SystemParameters.WorkArea.Width * .34 - 32) / GetDesktopTileWidth()), 2, 6);
-            var rows = (int)Math.Ceiling(count / (double)columns);
+            var rows = (int)Math.Ceiling(counts[category] / (double)columns);
             layout.Width = Math.Clamp(32 + columns * GetDesktopTileWidth(), 260, Math.Max(260, SystemParameters.WorkArea.Width - 90));
             layout.Height = Math.Clamp(GetGroupRequiredHeight(rows), 150, Math.Max(150, GetDesktopCanvasHeight()));
         }
 
         ArrangeCategoryGroups(categories);
-        SaveState();
-        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(RenderDesktop));
     }
 
     private static string GetFileCategory(DesktopItem item)
@@ -2555,7 +2553,13 @@ public partial class MainWindow : Window
                 };
                 watcher.Created += (_, _) => ScheduleDesktopRefresh();
                 watcher.Changed += (_, _) => ScheduleDesktopRefresh();
-                watcher.Renamed += (_, _) => ScheduleDesktopRefresh();
+                watcher.Renamed += (_, e) => Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    var oldKey = DesktopItemDiscovery.Normalize(e.OldFullPath);
+                    if (_state.DesktopAssignments.Remove(oldKey, out var group))
+                        _state.DesktopAssignments[DesktopItemDiscovery.Normalize(e.FullPath)] = group;
+                    ScheduleDesktopRefresh();
+                }));
                 watcher.Deleted += (_, _) => ScheduleDesktopRefresh();
                 DesktopItemDiscovery.WriteStartupStage($"watcher: started for {label}='{directory}'");
                 _desktopWatchers.Add(watcher);
@@ -2744,46 +2748,11 @@ public partial class MainWindow : Window
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = true)]
     private static extern int SHEmptyRecycleBin(IntPtr hwnd, string? pszRootPath, uint dwFlags);
 
-    private static string ResolveShortcutTarget(string path)
-    {
-        if (!path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) return path;
-        try
-        {
-            var comType = Type.GetTypeFromCLSID(new Guid("00021401-0000-0000-C000-000000000046"));
-            if (comType is null || Activator.CreateInstance(comType) is not { } instance) return path;
-            var unknown = Marshal.GetIUnknownForObject(instance);
-            try
-            {
-                var linkId = new Guid("000214F9-0000-0000-C000-000000000046");
-                if (Marshal.QueryInterface(unknown, in linkId, out var linkPointer) != 0) return path;
-                var shell = (IShellLink)Marshal.GetObjectForIUnknown(linkPointer);
-                var fileId = new Guid("0000010b-0000-0000-C000-000000000046");
-                Marshal.QueryInterface(unknown, in fileId, out var filePointer);
-                var persistFile = (IPersistFile)Marshal.GetObjectForIUnknown(filePointer);
-                persistFile.Load(path, 0);
-                Marshal.Release(filePointer);
-                Marshal.Release(linkPointer);
-                var buffer = new StringBuilder(512);
-                WIN32_FIND_DATA data = default;
-                shell.GetPath(buffer, buffer.Capacity, ref data, SLGP.UNCPRIORITY);
-                return buffer.Length > 0 ? buffer.ToString() : path;
-            }
-            finally
-            {
-                Marshal.Release(unknown);
-            }
-        }
-        catch
-        {
-            return path;
-        }
-    }
-
     private void OpenContainingFolder(string path)
     {
         try
         {
-            var target = ResolveShortcutTarget(path);
+            var target = DesktopItemIconService.ResolveShortcutTarget(path) ?? path;
             var directory = Directory.Exists(target) ? target : Path.GetDirectoryName(target);
             if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
             {
@@ -2798,66 +2767,26 @@ public partial class MainWindow : Window
         }
     }
 
-    [ComImport]
-    [Guid("00021401-0000-0000-C000-000000000046")]
-    [ClassInterface(ClassInterfaceType.None)]
-    private sealed class ShellLink;
-
-    [ComImport]
-    [Guid("000214F9-0000-0000-C000-000000000046")]
-    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IShellLink
-    {
-        void GetPath(StringBuilder pszFile, int cch, ref WIN32_FIND_DATA pfd, SLGP fFlags);
-        void GetIDList(out IntPtr ppidl);
-        void SetIDList(IntPtr pidl);
-        void GetDescription(StringBuilder pszName, int cch);
-        void SetDescription(string pszName);
-        void GetWorkingDirectory(StringBuilder pszDir, int cch);
-        void SetWorkingDirectory(string pszDir);
-        void GetArguments(StringBuilder pszArgs, int cch);
-        void SetArguments(string pszArgs);
-        void GetHotkey(out ushort pwHotkey);
-        void SetHotkey(ushort wHotkey);
-        void GetShowCmd(out int piShowCmd);
-        void SetShowCmd(int iShowCmd);
-        void GetIconLocation(StringBuilder pszIconPath, int cch, out int piIcon);
-        void SetIconLocation(string pszIconPath, int iIcon);
-        void SetRelativePath(string pszDir, int dwReserved);
-        void Resolve(IntPtr hwnd, uint fFlags);
-        void SetPath(string pszFile);
-    }
-
-    [ComImport]
-    [Guid("0000010b-0000-0000-C000-000000000046")]
-    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IPersistFile
-    {
-        void GetClassID(out Guid pClassID);
-        void IsDirty();
-        void Load(string pszFileName, int dwMode);
-        void Save(string pszFileName, bool fRemember);
-        void SaveCompleted(string pszFileName);
-        void GetCurFile(out string ppszFileName);
-    }
-
-    private struct WIN32_FIND_DATA;
-
-    private enum SLGP
-    {
-        UNCPRIORITY = 2
-    }
-
     private static string HostOf(string url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Host : url;
     private Brush PrimaryBrush() => (Brush)Application.Current.Resources["PrimaryText"];
     private Brush SecondaryBrush() => (Brush)Application.Current.Resources["SecondaryText"];
-    private Brush PanelBrush() => new SolidColorBrush(IsDark() ? Color.FromArgb(132, 34, 37, 43) : Color.FromArgb(126, 247, 250, 253));
-    private Brush PanelBorderBrush() => new SolidColorBrush(IsDark() ? Color.FromArgb(82, 255, 255, 255) : Color.FromArgb(112, 255, 255, 255));
+    private Brush PanelBrush() => new SolidColorBrush(IsDark()
+        ? Color.FromArgb((byte)(Math.Clamp(_state.CardBackgroundOpacity, 20, 100) * 255 / 100), 31, 37, 46)
+        : Color.FromArgb((byte)(Math.Clamp(_state.CardBackgroundOpacity, 20, 100) * 255 / 100), 248, 250, 253));
+
+    private void UpdateCardOpacity()
+    {
+        var canvas = DesktopSurface.Children.OfType<Canvas>().FirstOrDefault();
+        if (canvas is null) return;
+        foreach (var card in canvas.Children.OfType<Border>().Where(IsDesktopCard))
+            card.Background = PanelBrush();
+    }
+    private Brush PanelBorderBrush() => new SolidColorBrush(IsDark() ? Color.FromArgb(65, 188, 205, 229) : Color.FromArgb(95, 151, 169, 194));
     private Brush ButtonBrush() => PanelBrush();
     private Brush DropTargetBrush() => new SolidColorBrush(IsDark() ? Color.FromArgb(210, 180, 205, 240) : Color.FromArgb(220, 67, 137, 220));
-    private Brush HoverBrush() => new SolidColorBrush(IsDark() ? Color.FromArgb(145, 95, 99, 106) : Color.FromArgb(155, 255, 255, 255));
-    private Brush SelectedBrush() => new SolidColorBrush(IsDark() ? Color.FromArgb(170, 255, 255, 255) : Color.FromArgb(215, 255, 255, 255));
-    private Brush SelectedBorderBrush() => new SolidColorBrush(IsDark() ? Color.FromArgb(200, 255, 255, 255) : Color.FromArgb(235, 255, 255, 255));
+    private Brush HoverBrush() => new SolidColorBrush(IsDark() ? Color.FromArgb(70, 118, 143, 172) : Color.FromArgb(46, 132, 156, 182));
+    private Brush SelectedBrush() => new SolidColorBrush(IsDark() ? Color.FromArgb(200, 44, 70, 98) : Color.FromArgb(214, 215, 233, 249));
+    private Brush SelectedBorderBrush() => (Brush)Application.Current.Resources["AccentBrush"];
     private Brush PressedBrush() => new SolidColorBrush(IsDark() ? Color.FromArgb(165, 92, 98, 108) : Color.FromArgb(185, 234, 239, 245));
     private DropShadowEffect CardShadow() => new() { BlurRadius = 12, ShadowDepth = 2, Direction = 270, Opacity = IsDark() ? .16 : .08, Color = Colors.Black };
     private static bool IsDark() => Application.Current.Resources["AppBackground"] is SolidColorBrush brush && brush.Color.R < 80;
@@ -2877,7 +2806,7 @@ public partial class MainWindow : Window
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(38) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.Children.Add(icon);
-            var name = new TextBlock { Text = bookmark.Name, FontSize = 11, Foreground = PrimaryBrush(), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 8, 0) };
+            var name = new TextBlock { Text = bookmark.Name, FontSize = 12, Foreground = PrimaryBrush(), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 8, 0) };
             Grid.SetColumn(name, 1);
             row.Children.Add(name);
             content = row;
@@ -2886,11 +2815,13 @@ public partial class MainWindow : Window
         {
             var stack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             stack.Children.Add(icon);
-            stack.Children.Add(new TextBlock { Text = bookmark.Name, FontSize = 9.5, Foreground = PrimaryBrush(), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 3, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = tileWidth - 6 });
+            stack.Children.Add(TileCaption(bookmark.Name, tileWidth));
             content = stack;
         }
         tile.Child = content;
-        tile.ToolTip = bookmark.Url;
+        tile.ToolTip = $"{bookmark.Name}\n{bookmark.Url}";
+        tile.MouseEnter += (_, _) => tile.Background = HoverBrush();
+        tile.MouseLeave += (_, _) => tile.Background = Brushes.Transparent;
         tile.MouseLeftButtonDown += (_, e) => { if (e.ClickCount == 2) OpenPath(bookmark.Url); };
         Point dragStart = default;
         tile.PreviewMouseLeftButtonDown += (_, e) => dragStart = e.GetPosition(tile);
@@ -3054,7 +2985,6 @@ public partial class MainWindow : Window
 
     public void ShutdownDesktopLayer()
     {
-        _taskbarVisibility.EnsureVisible();
         _shellHost.RefreshWorkArea();
         _systemInfoTimer?.Stop();
         _weatherTimer?.Stop();
@@ -3063,6 +2993,7 @@ public partial class MainWindow : Window
         if (_trayDisposed) return;
         _trayIcon.Visible = false;
         _trayIcon.Dispose();
+        _applicationIcon?.Dispose();
         _trayDisposed = true;
     }
 

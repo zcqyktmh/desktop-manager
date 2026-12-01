@@ -52,7 +52,7 @@ public static class InstalledApplicationUninstaller
     {
         var targetPath = NormalizeExecutablePath(target);
         var itemName = NormalizeName(item.Name);
-        return ReadInstalledApplications()
+        var candidates = ReadInstalledApplications()
             .Select(app => new
             {
                 App = app,
@@ -65,14 +65,15 @@ public static class InstalledApplicationUninstaller
             {
                 entry.App,
                 Score = targetPath.Length > 0 && entry.IconPath == targetPath ? 3 :
-                        targetPath.Length > 0 && entry.Location.Length > 0 && targetPath.StartsWith(entry.Location, StringComparison.OrdinalIgnoreCase) ? 2 :
+                        targetPath.Length > 0 && entry.Location.Length > 0 && targetPath.StartsWith(entry.Location + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ? 2 :
                         entry.NameMatch ? 1 : 0
             })
             .Where(entry => entry.Score > 0)
             .OrderByDescending(entry => entry.Score)
-            .Select(entry => entry.App)
-            .Select(app => new InstalledApplication(app.DisplayName, app.UninstallCommand))
-            .FirstOrDefault();
+            .Take(2).ToArray();
+        if (candidates.Length == 0 || (candidates.Length == 2 && candidates[0].Score == candidates[1].Score)) return null;
+        var match = candidates[0].App;
+        return new InstalledApplication(match.DisplayName, match.UninstallCommand);
     }
 
     private static IEnumerable<RegistryApplication> ReadInstalledApplications()
