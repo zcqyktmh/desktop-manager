@@ -1,10 +1,18 @@
 # 桌面管家 · Windows 桌面整理工具
 
+[简体中文](README.md) · [English](docs/README.en.md) · [日本語](docs/README.ja.md) · [Español](docs/README.es.md)
+
 桌面管家是一款免费开源的 Windows 桌面助手。把常用软件、项目文件和浏览器书签放进同一张桌面卡片，双击即可打开。卡片可以拖动、缩放和调节背景透明度，适合想按项目整理桌面图标、又希望继续使用 Windows 原生任务栏的人。
 
-**[下载 Windows 安装包](https://github.com/zcqyktmh/desktop-manager/releases/latest)** · [反馈问题或建议](https://github.com/zcqyktmh/desktop-manager/issues)
+**[下载 Windows 安装包](https://github.com/zcqyktmh/desktop-manager/releases/latest/download/DesktopManager-Setup.exe)** · **[反馈问题或建议](https://github.com/zcqyktmh/desktop-manager/issues/new)** · **[在 GitHub 点 Star](https://github.com/zcqyktmh/desktop-manager/stargazers)** · [查看发布记录](https://github.com/zcqyktmh/desktop-manager/releases/latest)
 
-在发布页的 Assets 中选择 `DesktopManager-Setup.exe`。安装包面向 Windows x64，自带 .NET 运行时，默认安装到当前用户目录。本文介绍主分支功能，发布版以对应版本说明为准。
+安装包 `DesktopManager-Setup.exe` 面向 Windows x64，自带 .NET 运行时，默认安装到当前用户目录。
+
+## 界面截图
+
+![桌面管家设置，显示界面语言、桌面图标大小、卡片背景不透明度和壁纸选项](docs/screenshots/settings-zh-Hans.png)
+
+[查看英文设置界面](docs/screenshots/settings-en.png)
 
 ## 三步整理工作桌面
 
@@ -49,6 +57,12 @@ iscc .\installer\DesktopManager.iss
 ```
 
 发布版本：推送 `v*` 格式的 Git 标签后，GitHub Actions 会构建 Windows 安装程序并附加到对应的 GitHub Release。也可以在 Actions 页面手动构建安装包。
+
+## 反馈与支持
+
+遇到问题时，可以附上桌面管家版本、Windows 版本和复现步骤。有功能想法也欢迎提交。 [提交反馈](https://github.com/zcqyktmh/desktop-manager/issues/new)
+
+如果桌面管家帮你整理好了桌面，欢迎点个 Star，让更多需要桌面图标分类、文件分组和书签整理的用户找到它。 [在 GitHub 点 Star](https://github.com/zcqyktmh/desktop-manager/stargazers)
 
 ## 许可
 
