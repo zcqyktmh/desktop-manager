@@ -69,4 +69,7 @@
     <sys:String x:Key="SettingsDockAlwaysVisible">常驻显示 Dock</sys:String>
     <sys:String x:Key="SettingsDockSize">Dock 图标大小</sys:String>
     <sys:String x:Key="SettingsLaunchpadIconSize">启动台图标大小</sys:String>
+    <sys:String x:Key="SettingsLaunchpadHideSystemApps">启动台隐藏系统应用</sys:String>
+    <sys:String x:Key="SettingsLaunchpadAutoOrganize">启动台自动整理</sys:String>
+    <sys:String x:Key="SettingsDockRepeatClick">再次点击前台应用</sys:String>
 </ResourceDictionary>

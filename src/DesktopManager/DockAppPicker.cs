@@ -417,29 +417,6 @@ internal sealed class DockAppPicker : Window
         AutomationProperties.SetName(_category, "应用分类");
         _category.SelectionChanged += (_, _) => { _folder = null; _page = 0; Refresh(); };
         bar.Children.Add(_category);
-        var hideSystem = new CheckBox { Content = "隐藏系统应用", IsChecked = _state.LaunchpadHideSystemApps, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center };
-        hideSystem.Click += (_, _) =>
-        {
-            _state.LaunchpadHideSystemApps = hideSystem.IsChecked == true;
-            _save?.Invoke();
-            _page = 0;
-            Refresh();
-        };
-        bar.Children.Add(hideSystem);
-        var autoOrganize = new CheckBox
-        {
-            Content = "自动整理", IsChecked = _state.LaunchpadAutoOrganize, Foreground = Brushes.White,
-            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 0, 0, 0)
-        };
-        autoOrganize.Click += (_, _) =>
-        {
-            _state.LaunchpadAutoOrganize = autoOrganize.IsChecked == true;
-            if (_automaticFolder) _folder = null;
-            _save?.Invoke();
-            _page = 0;
-            Refresh();
-        };
-        bar.Children.Add(autoOrganize);
         DockPanel.SetDock(bar, Dock.Top);
         layout.Children.Add(bar);
 

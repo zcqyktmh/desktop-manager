@@ -311,6 +311,21 @@
                                 <Slider x:Name="LaunchpadIconSizeSlider" Grid.Column="1" Minimum="48" Maximum="88" TickFrequency="4" IsSnapToTickEnabled="True" VerticalAlignment="Center" Style="{StaticResource MacSlider}" AutomationProperties.Name="{DynamicResource SettingsLaunchpadIconSize}"/>
                                 <TextBlock x:Name="LaunchpadIconSizeValue" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                             </Grid>
+                            <Grid MinHeight="46">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="48"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="{DynamicResource SettingsLaunchpadHideSystemApps}" VerticalAlignment="Center"/>
+                                <CheckBox x:Name="LaunchpadHideSystemAppsCheck" Grid.Column="1" Style="{StaticResource MacSwitch}" VerticalAlignment="Center" AutomationProperties.Name="{DynamicResource SettingsLaunchpadHideSystemApps}"/>
+                            </Grid>
+                            <Grid MinHeight="46">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="48"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="{DynamicResource SettingsLaunchpadAutoOrganize}" VerticalAlignment="Center"/>
+                                <CheckBox x:Name="LaunchpadAutoOrganizeCheck" Grid.Column="1" Style="{StaticResource MacSwitch}" VerticalAlignment="Center" AutomationProperties.Name="{DynamicResource SettingsLaunchpadAutoOrganize}"/>
+                            </Grid>
+                            <Grid MinHeight="46">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="195"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="{DynamicResource SettingsDockRepeatClick}" VerticalAlignment="Center"/>
+                                <ComboBox x:Name="DockRepeatClickPicker" Grid.Column="1" Style="{StaticResource MacComboBox}" VerticalAlignment="Center" AutomationProperties.Name="{DynamicResource SettingsDockRepeatClick}"/>
+                            </Grid>
                             </StackPanel>
                         </Border>
                         <TextBlock Text="{DynamicResource SettingsDataBackup}" FontWeight="SemiBold" FontSize="15" Margin="2,10,0,8"/>

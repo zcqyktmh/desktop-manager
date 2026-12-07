@@ -21,6 +21,7 @@ public sealed class AppState
     public bool LaunchpadAutoOrganize { get; set; } = true;
     public Dictionary<string, string> LaunchpadFolders { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public int LaunchpadIconSize { get; set; } = 72;
+    public string DockRepeatClickAction { get; set; } = "Minimize";
     public int DockSize { get; set; } = 48;
     public List<string> DockPinnedApps { get; set; } = [];
     public string SettingsLanguage { get; set; } = "System";

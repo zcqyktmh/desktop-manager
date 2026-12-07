@@ -69,4 +69,7 @@
     <sys:String x:Key="SettingsDockAlwaysVisible">Keep Dock visible</sys:String>
     <sys:String x:Key="SettingsDockSize">Dock icon size</sys:String>
     <sys:String x:Key="SettingsLaunchpadIconSize">Launchpad icon size</sys:String>
+    <sys:String x:Key="SettingsLaunchpadHideSystemApps">Hide system apps in Launchpad</sys:String>
+    <sys:String x:Key="SettingsLaunchpadAutoOrganize">Automatically organize Launchpad</sys:String>
+    <sys:String x:Key="SettingsDockRepeatClick">Click the active app again</sys:String>
 </ResourceDictionary>

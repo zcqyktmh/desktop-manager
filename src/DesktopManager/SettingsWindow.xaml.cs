@@ -62,6 +62,28 @@ public partial class SettingsWindow : Window
         DockSizeSlider.PreviewMouseLeftButtonUp += (_, _) => _save();
         DockSizeSlider.PreviewKeyUp += (_, _) => _save();
         DockSizeSlider.LostKeyboardFocus += (_, _) => _save();
+        LaunchpadHideSystemAppsCheck.IsChecked = state.LaunchpadHideSystemApps;
+        LaunchpadHideSystemAppsCheck.Click += (_, _) =>
+        {
+            _state.LaunchpadHideSystemApps = LaunchpadHideSystemAppsCheck.IsChecked == true;
+            _save();
+        };
+        LaunchpadAutoOrganizeCheck.IsChecked = state.LaunchpadAutoOrganize;
+        LaunchpadAutoOrganizeCheck.Click += (_, _) =>
+        {
+            _state.LaunchpadAutoOrganize = LaunchpadAutoOrganizeCheck.IsChecked == true;
+            _save();
+        };
+        SetChoices(DockRepeatClickPicker, state.DockRepeatClickAction is "Activate" or "Maximize" ? state.DockRepeatClickAction : "Minimize",
+            new("Minimize", Translate("最小化", "Minimize")),
+            new("Maximize", Translate("最大化 / 还原", "Maximize / restore")),
+            new("Activate", Translate("保持当前窗口", "Keep window active")));
+        DockRepeatClickPicker.SelectionChanged += (_, _) =>
+        {
+            if (DockRepeatClickPicker.SelectedValue is not string action) return;
+            _state.DockRepeatClickAction = action;
+            _save();
+        };
         LaunchpadIconSizeSlider.Value = Math.Clamp(state.LaunchpadIconSize, 48, 88);
         LaunchpadIconSizeValue.Text = $"{(int)LaunchpadIconSizeSlider.Value} px";
         LaunchpadIconSizeSlider.ValueChanged += (_, _) =>

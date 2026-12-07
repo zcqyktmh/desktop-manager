@@ -35,6 +35,16 @@ internal static class DockWindows
         return windows;
     }
 
+    internal static nint ForegroundWindow => GetForegroundWindow();
+
+    internal static void Minimize(nint window) => ShowWindowAsync(window, 6);
+
+    internal static void ToggleMaximized(nint window)
+    {
+        ShowWindowAsync(window, IsZoomed(window) ? 9 : 3);
+        SetForegroundWindow(window);
+    }
+
     internal static void Activate(nint window)
     {
         if (IsIconic(window)) ShowWindowAsync(window, 9);
