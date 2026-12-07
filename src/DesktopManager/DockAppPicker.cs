@@ -50,11 +50,11 @@ internal sealed class DockAppPicker : Window
     private ApplicationEntry[] _entries = [];
     private readonly ListBox _apps = new();
     private readonly TextBox _search = new();
-    private readonly ComboBox _category = new() { Width = 160, Margin = new Thickness(0, 0, 12, 0) };
     private readonly AppState _state;
     private readonly Action? _save;
     private bool _folderDialog;
     private string? _folder;
+    private Button? _backToApps;
     private bool _automaticFolder;
     private readonly TextBlock _pageLabel = new() { VerticalAlignment = VerticalAlignment.Center, MinWidth = 60, TextAlignment = TextAlignment.Center };
     private readonly Button _previous = new() { Content = "‹", Width = 34, Height = 29, ToolTip = "上一页" };
@@ -64,6 +64,9 @@ internal sealed class DockAppPicker : Window
     private int _page, _generation;
     private bool _closed;
     private TouchDevice? _touch;
+    private bool _mouseDrag;
+    private bool _gestureMoved;
+    private long _lastTouchAt = -10000;
     private Point _touchStart;
     private long _touchDownAt;
     private LaunchTile? _touchTile;
@@ -173,15 +176,18 @@ internal sealed class DockAppPicker : Window
         DockPanel.SetDock(controls, Dock.Bottom);
         layout.Children.Add(controls);
         if (pin) _apps.MouseDoubleClick += (_, _) => Confirm();
-        else _apps.PreviewMouseLeftButtonUp += (_, e) =>
-        {
-            if (e.OriginalSource is not DependencyObject source ||
-                ItemsControl.ContainerFromElement(_apps, source) is not ListBoxItem { Content: LaunchTile tile }) return;
-            _apps.SelectedItem = tile;
-            Confirm();
-        };
+
         if (!pin)
         {
+            _apps.PreviewMouseLeftButtonDown += OnMouseDown;
+            _apps.PreviewMouseMove += OnMouseMove;
+            _apps.PreviewMouseLeftButtonUp += OnMouseUp;
+            _apps.LostMouseCapture += (_, _) =>
+            {
+                if (!_mouseDrag) return;
+                _mouseDrag = false;
+                SnapPages(0);
+            };
             _apps.PreviewTouchDown += OnTouchDown;
             _apps.PreviewTouchMove += OnTouchMove;
             _apps.PreviewTouchUp += OnTouchUp;
@@ -278,22 +284,63 @@ internal sealed class DockAppPicker : Window
         };
     }
 
+    private void BeginGesture(Point windowPoint, Point tilePoint)
+    {
+        _gestureMoved = false;
+        _verticalSwipe = null;
+        _touchStart = windowPoint;
+        _touchDownAt = Environment.TickCount64;
+        _touchTile = TileAt(tilePoint);
+    }
+
+    private bool IsPromotedTouch(MouseEventArgs e) =>
+        e.StylusDevice is not null || _touch is not null || Environment.TickCount64 - _lastTouchAt < 400;
+
+    private void OnMouseDown(object? sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        if (IsPromotedTouch(e) || _settling || !_apps.CaptureMouse()) return;
+        _mouseDrag = true;
+        BeginGesture(e.GetPosition(this), e.GetPosition(_apps));
+    }
+
+    private void OnMouseMove(object? sender, MouseEventArgs e)
+    {
+        if (!_mouseDrag || e.LeftButton != MouseButtonState.Pressed) return;
+        MoveGesture(e.GetPosition(this));
+        e.Handled = true;
+    }
+
+    private void OnMouseUp(object? sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        if (!_mouseDrag || IsPromotedTouch(e)) return;
+        _mouseDrag = false;
+        _apps.ReleaseMouseCapture();
+        EndGesture(e.GetPosition(this), e.GetPosition(_apps), false);
+    }
+
     private void OnTouchDown(object? sender, TouchEventArgs e)
     {
         e.Handled = true;
-        if (_settling || _touch is not null || !_apps.CaptureTouch(e.TouchDevice)) return;
+        _lastTouchAt = Environment.TickCount64;
+        if (_settling || _mouseDrag || _touch is not null || !_apps.CaptureTouch(e.TouchDevice)) return;
+        BeginGesture(e.GetTouchPoint(this).Position, e.GetTouchPoint(_apps).Position);
         _touch = e.TouchDevice;
-        _verticalSwipe = null;
-        _touchStart = e.GetTouchPoint(this).Position;
-        _touchDownAt = Environment.TickCount64;
-        _touchTile = TileAt(e.GetTouchPoint(_apps).Position);
+
     }
 
     private void OnTouchMove(object? sender, TouchEventArgs e)
     {
         if (e.TouchDevice != _touch) return;
         e.Handled = true;
-        var travel = e.GetTouchPoint(this).Position - _touchStart;
+        MoveGesture(e.GetTouchPoint(this).Position);
+    }
+
+    private void MoveGesture(Point point)
+    {
+        var travel = point - _touchStart;
+        if (travel.Length > 14) _gestureMoved = true;
         if (_verticalSwipe is null)
         {
             if (travel.Length < 14) return;
@@ -311,19 +358,24 @@ internal sealed class DockAppPicker : Window
     {
         e.Handled = true;
         if (e.TouchDevice != _touch) return;
-        var point = e.GetTouchPoint(_apps).Position;
-        var travel = e.GetTouchPoint(this).Position - _touchStart;
+        _lastTouchAt = Environment.TickCount64;
         _touch = null;
         _apps.ReleaseTouchCapture(e.TouchDevice);
+        EndGesture(e.GetTouchPoint(this).Position, e.GetTouchPoint(_apps).Position, true);
+    }
+
+    private void EndGesture(Point windowPoint, Point point, bool touch)
+    {
+        var travel = windowPoint - _touchStart;
         if (_verticalSwipe is bool vertical)
         {
             var offset = vertical ? travel.Y : travel.X;
             var direction = offset < 0 ? 1 : -1;
             SnapPages(Math.Abs(offset) >= 48 && _neighborDirection == direction ? direction : 0);
         }
-        else if (travel.Length <= 14 && _touchTile is not null && ReferenceEquals(_touchTile, TileAt(point)))
+        else if (!_gestureMoved && travel.Length <= 14 && _touchTile is not null && ReferenceEquals(_touchTile, TileAt(point)))
         {
-            if (Environment.TickCount64 - _touchDownAt >= 550 && !_touchTile.Folder)
+            if (touch && Environment.TickCount64 - _touchDownAt >= 550 && !_touchTile.Folder)
             {
                 ShowFolderMenu(_touchTile);
                 return;
@@ -411,12 +463,11 @@ internal sealed class DockAppPicker : Window
     {
         var bar = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 12) };
         var back = new Button { Content = "返回全部", Margin = new Thickness(0, 0, 12, 0), Padding = new Thickness(10, 3, 10, 3) };
+        _backToApps = back;
+        back.Visibility = Visibility.Collapsed;
         StyleLaunchButton(back);
         back.Click += (_, _) => { _folder = null; _page = 0; Refresh(); };
         bar.Children.Add(back);
-        AutomationProperties.SetName(_category, "应用分类");
-        _category.SelectionChanged += (_, _) => { _folder = null; _page = 0; Refresh(); };
-        bar.Children.Add(_category);
         DockPanel.SetDock(bar, Dock.Top);
         layout.Children.Add(bar);
 
@@ -475,8 +526,6 @@ internal sealed class DockAppPicker : Window
                 ? AutoCategory(app) == _folder && !_state.LaunchpadFolders.ContainsKey(app.Path)
                 : _state.LaunchpadFolders.TryGetValue(app.Path, out var folder) &&
                     string.Equals(folder, _folder, StringComparison.OrdinalIgnoreCase)).ToArray();
-        if (_category.SelectedIndex > 0 && _category.SelectedItem is string category)
-            return entries.Where(app => app.Category == category).ToArray();
         if (query.Length > 0) return entries.ToArray();
         var apps = entries.ToArray();
         var manualNames = apps.Where(app => _state.LaunchpadFolders.ContainsKey(app.Path))
@@ -574,16 +623,14 @@ internal sealed class DockAppPicker : Window
         if (_closed) return;
         _entries = installed.Concat(running.Select(app => IsWindowsPath(app.Path) ? app with { Category = "Windows 系统", SystemApp = true } : app)).DistinctBy(app => app.Path, StringComparer.OrdinalIgnoreCase)
             .OrderBy(app => app.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
-        if (!_pin)
-        {
-            _category.ItemsSource = new[] { "全部分类" }.Concat(_entries.Select(app => app.Category).Distinct().Order()).ToArray();
-            _category.SelectedIndex = 0;
-        }
+
         Refresh();
     }
 
     private void Refresh(LaunchTile[]? prepared = null)
     {
+        if (_backToApps is not null)
+            _backToApps.Visibility = _folder is null ? Visibility.Collapsed : Visibility.Visible;
         var query = _search.Text.Trim();
         var filtered = FilterEntries(query);
         if (_pin) _apps.ItemsSource = filtered;

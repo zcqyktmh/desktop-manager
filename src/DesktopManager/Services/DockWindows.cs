@@ -43,6 +43,24 @@ internal static class DockWindows
 
     internal static nint ForegroundWindow => GetForegroundWindow();
 
+    internal static void RequestClose(nint window) => PostMessage(window, 0x0010, 0, 0);
+
+    internal static bool ForceQuit(nint window, string expectedPath)
+    {
+        GetWindowThreadProcessId(window, out var pid);
+        if (pid == 0 || pid == Environment.ProcessId) return false;
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            if (!string.Equals(process.MainModule?.FileName, expectedPath, StringComparison.OrdinalIgnoreCase)) return false;
+            process.Kill();
+            return true;
+        }
+        catch (InvalidOperationException) { return true; }
+        catch (ArgumentException) { return true; }
+        catch (System.ComponentModel.Win32Exception) { return false; }
+    }
+
     internal static void Minimize(nint window) => ShowWindowAsync(window, 6);
 
     internal static void ToggleMaximized(nint window)
@@ -79,6 +97,7 @@ internal static class DockWindows
     private delegate bool EnumCallback(nint window, nint data);
     [DllImport("user32.dll")] private static extern bool EnumWindows(EnumCallback callback, nint data);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint window);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool PostMessage(nint window, uint message, nint wParam, nint lParam);
     [DllImport("user32.dll")] internal static extern bool IsWindow(nint window);
     [DllImport("user32.dll")] private static extern nint GetWindow(nint window, uint command);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] private static extern int GetWindowLong(nint window, int index);

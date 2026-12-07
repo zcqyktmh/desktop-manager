@@ -298,6 +298,12 @@ internal sealed class DockWindow : Window
                 else
                     AddMenuItem(menu, "固定到 Dock", () => ChangePin(path, true));
                 AddMenuItem(menu, "打开新窗口", () => Launch(path));
+                if (_windows.Any(window => string.Equals(window.Path, identity, StringComparison.OrdinalIgnoreCase)))
+                {
+                    AddMenuItem(menu, "退出应用", () => QuitApplication(identity, title, false));
+                    if (!string.Equals(identity, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), StringComparison.OrdinalIgnoreCase))
+                        AddMenuItem(menu, "强制退出应用…", () => QuitApplication(identity, title, true));
+                }
             });
         };
     }
@@ -393,6 +399,25 @@ internal sealed class DockWindow : Window
         _surface.Children.Add(button);
         _tiles.Add(new Tile(button, scale, position));
         return button;
+    }
+
+    private void QuitApplication(string identity, string title, bool force)
+    {
+        if (force && MessageBox.Show($"确定强制退出「{title}」？未保存的内容可能会丢失。",
+                "强制退出应用", MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) != MessageBoxResult.OK)
+            return;
+        var matches = DockWindows.List().Where(window =>
+            string.Equals(window.Path, identity, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (!force)
+        {
+            foreach (var window in matches) DockWindows.RequestClose(window.Handle);
+            return;
+        }
+        var failed = false;
+        foreach (var window in matches)
+            if (DockWindows.IsWindow(window.Handle) && !DockWindows.ForceQuit(window.Handle, identity)) failed = true;
+        if (failed)
+            MessageBox.Show($"无法强制退出「{title}」的部分进程。", "强制退出应用", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 
     private void UseApp(string path)
