@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -12,8 +13,10 @@ namespace DesktopManager;
 internal sealed class DockPreviewWindow : Window
 {
     private readonly List<nint> _thumbnails = [];
+    private readonly Stopwatch _entrance = new();
+    private int _left, _top, _travel;
 
-    public DockPreviewWindow(Window owner, IReadOnlyList<DockWindows.AppWindow> windows)
+    public DockPreviewWindow(Window owner, Point anchor, IReadOnlyList<DockWindows.AppWindow> windows, bool activate)
     {
         Owner = owner;
         Title = "窗口预览";
@@ -21,13 +24,14 @@ internal sealed class DockPreviewWindow : Window
         ResizeMode = ResizeMode.NoResize;
         ShowInTaskbar = false;
         Topmost = true;
+        ShowActivated = activate;
         SizeToContent = SizeToContent.WidthAndHeight;
-        Background = new SolidColorBrush(Color.FromRgb(34, 42, 55));
+        Background = DockGlass.Preview;
         var cards = new List<(DockWindows.AppWindow Window, Border Surface)>();
         var row = new UniformGrid { Columns = Math.Min(4, windows.Count), Margin = new Thickness(8) };
         foreach (var window in windows)
         {
-            var surface = new Border { Width = 164, Height = 94, Background = new SolidColorBrush(Color.FromRgb(57, 71, 90)) };
+            var surface = new Border { Width = 164, Height = 94, CornerRadius = new CornerRadius(10), Background = DockGlass.Solid(0x320A1223) };
             var label = new TextBlock
             {
                 Text = window.Title, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis,
@@ -36,7 +40,11 @@ internal sealed class DockPreviewWindow : Window
             var stack = new StackPanel();
             stack.Children.Add(surface);
             stack.Children.Add(label);
-            var button = new Button { Content = stack, Margin = new Thickness(4), Padding = new Thickness(5), Background = Background, ToolTip = window.Title };
+            var button = new Button
+            {
+                Content = stack, Margin = new Thickness(4), Padding = new Thickness(7), ToolTip = window.Title,
+                Template = DockGlass.RoundedButton(15, DockGlass.Solid(0x23FFFFFF), DockGlass.Solid(0x49FFFFFF))
+            };
             button.Click += (_, _) =>
             {
                 Deactivated -= ClosePreview;
@@ -49,14 +57,18 @@ internal sealed class DockPreviewWindow : Window
         Content = new ScrollViewer { Content = row, MaxHeight = 440, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         Loaded += (_, _) =>
         {
-            var origin = owner.PointToScreen(new Point(owner.ActualWidth / 2, 0));
             var dpi = VisualTreeHelper.GetDpi(this);
             var width = (int)Math.Ceiling(ActualWidth * dpi.DpiScaleX);
             var height = (int)Math.Ceiling(ActualHeight * dpi.DpiScaleY);
-            var screen = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point((int)origin.X, (int)origin.Y)).Bounds;
-            var left = Math.Clamp((int)origin.X - width / 2, screen.Left, Math.Max(screen.Left, screen.Right - width));
-            var top = Math.Max(screen.Top, (int)origin.Y - height + (int)(30 * dpi.DpiScaleY));
-            SetWindowPos(new WindowInteropHelper(this).Handle, new nint(-1), left, top, 0, 0, 0x11);
+            var screen = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point((int)anchor.X, (int)anchor.Y)).Bounds;
+            _left = Math.Clamp((int)anchor.X - width / 2, screen.Left, Math.Max(screen.Left, screen.Right - width));
+            _top = Math.Max(screen.Top, (int)anchor.Y - height - (int)(11 * dpi.DpiScaleY));
+            _travel = (int)(12 * dpi.DpiScaleY);
+            var cornerPreference = 2;
+            DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, 33, ref cornerPreference, sizeof(int));
+            Place(_top + _travel);
+            _entrance.Start();
+            CompositionTarget.Rendering += AnimateEntrance;
         };
         ContentRendered += (_, _) => UpdateThumbnails(cards);
         ((ScrollViewer)Content).ScrollChanged += (_, _) => { if (IsLoaded) UpdateThumbnails(cards); };
@@ -65,6 +77,16 @@ internal sealed class DockPreviewWindow : Window
     }
 
     private void ClosePreview(object? sender, EventArgs e) => Close();
+
+    private void AnimateEntrance(object? sender, EventArgs e)
+    {
+        var progress = Math.Min(1, _entrance.Elapsed.TotalMilliseconds / 140);
+        Place(_top + (int)Math.Round(_travel * Math.Pow(1 - progress, 3)));
+        if (progress == 1) CompositionTarget.Rendering -= AnimateEntrance;
+    }
+
+    private void Place(int top) =>
+        SetWindowPos(new WindowInteropHelper(this).Handle, new nint(-1), _left, top, 0, 0, 0x11);
 
     private void UpdateThumbnails(List<(DockWindows.AppWindow Window, Border Surface)> cards)
     {
@@ -113,6 +135,7 @@ internal sealed class DockPreviewWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        CompositionTarget.Rendering -= AnimateEntrance;
         ClearThumbnails();
         base.OnClosed(e);
     }
@@ -135,5 +158,6 @@ internal sealed class DockPreviewWindow : Window
     [DllImport("dwmapi.dll")] private static extern int DwmUnregisterThumbnail(nint thumbnail);
     [DllImport("dwmapi.dll")] private static extern int DwmUpdateThumbnailProperties(nint thumbnail, ref ThumbnailProperties properties);
     [DllImport("dwmapi.dll")] private static extern int DwmQueryThumbnailSourceSize(nint thumbnail, out NativeSize size);
+    [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(nint window, int attribute, ref int value, int size);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(nint hwnd, nint insertAfter, int x, int y, int width, int height, uint flags);
 }

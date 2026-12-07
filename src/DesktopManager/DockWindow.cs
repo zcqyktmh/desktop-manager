@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -28,7 +29,6 @@ internal sealed class DockWindow : Window
     private readonly DispatcherTimer _edgeTimer = new() { Interval = TimeSpan.FromMilliseconds(25) };
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly List<Tile> _tiles = [];
-    private readonly Dictionary<string, ImageSource?> _icons = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _identities = new(StringComparer.OrdinalIgnoreCase);
     private List<DockWindows.AppWindow> _windows = [];
     private System.Drawing.Rectangle _screen;
@@ -41,6 +41,10 @@ internal sealed class DockWindow : Window
     private bool _closed;
     private int _size;
     private Window? _panel;
+    private Button? _hoverTile;
+    private string? _previewPath;
+    private TimeSpan _previewAt;
+    private TimeSpan _closePreviewAt;
     private double _reveal;
     private Point? _dragOrigin;
     private string? _dragPath;
@@ -67,9 +71,8 @@ internal sealed class DockWindow : Window
         Opacity = 0;
         Content = _surface;
         _plate.Height = 61;
-        _plate.CornerRadius = new CornerRadius(21);
-        _plate.Background = new LinearGradientBrush(Color.FromArgb(232, 63, 74, 91), Color.FromArgb(239, 28, 36, 49), 90);
-        _plate.BorderBrush = new SolidColorBrush(Color.FromArgb(145, 205, 219, 239));
+        _plate.Background = DockGlass.Frost;
+        _plate.BorderBrush = DockGlass.Rim;
         _plate.BorderThickness = new Thickness(1);
         _plate.IsHitTestVisible = false;
         _plate.RenderTransform = _platePosition;
@@ -77,6 +80,7 @@ internal sealed class DockWindow : Window
         OpenSettings = openSettings;
         _edgeTimer.Tick += CheckEdge;
         _edgeTimer.Start();
+        DockAppPicker.WarmCatalog();
         _ = RefreshWindows();
     }
 
@@ -108,12 +112,46 @@ internal sealed class DockWindow : Window
 
         if (!IsVisible) return;
         var local = PointFromScreen(new Point(cursor.X, cursor.Y));
+        CheckPreview(local, new Point(cursor.X, cursor.Y));
         var inside = local.X >= 0 && local.X < ActualWidth && local.Y >= 0 && local.Y <= ActualHeight + 3;
         if ((onEdge && screen == _screen) || inside || interacting)
             _leaveDeadline = _clock.Elapsed + TimeSpan.FromMilliseconds(310);
         _targetVisible = interacting || ((_state.DockAlwaysVisible || _clock.Elapsed < _leaveDeadline) && !DockWindows.CoversScreen(_screen));
         if (!_refreshing && _clock.Elapsed - _lastRefresh > TimeSpan.FromMilliseconds(450))
             _ = RefreshWindows();
+    }
+
+    private void CheckPreview(Point local, Point screen)
+    {
+        if (_menuOpen || _panel is DockAppPicker || !_targetVisible || _reveal < .85) return;
+        var now = _clock.Elapsed;
+        if (_panel is DockPreviewWindow preview && preview.IsVisible)
+        {
+            var point = preview.PointFromScreen(screen);
+            if (new Rect(0, 0, preview.ActualWidth, preview.ActualHeight + 14).Contains(point))
+            {
+                _closePreviewAt = now + TimeSpan.FromMilliseconds(240);
+                return;
+            }
+        }
+
+        var tile = _tiles.Select(item => item.Button).FirstOrDefault(button =>
+            button.Tag is ValueTuple<string, Border> &&
+            button.TransformToVisual(_surface).TransformBounds(new Rect(0, 0, button.ActualWidth, button.ActualHeight)).Contains(local));
+        if (!ReferenceEquals(tile, _hoverTile))
+        {
+            _hoverTile = tile;
+            _previewAt = now + TimeSpan.FromMilliseconds(280);
+        }
+        if (tile?.Tag is ValueTuple<string, Border> tag && string.Equals(tag.Item1, _previewPath, StringComparison.OrdinalIgnoreCase))
+        {
+            _closePreviewAt = now + TimeSpan.FromMilliseconds(240);
+            return;
+        }
+        if (_panel is DockPreviewWindow old && now >= _closePreviewAt) old.Close();
+        if (tile?.Tag is not ValueTuple<string, Border> next || now < _previewAt) return;
+        _previewAt = TimeSpan.MaxValue;
+        OpenPreview(next.Item1, tile, false);
     }
 
     private async Task RefreshWindows()
@@ -153,9 +191,14 @@ internal sealed class DockWindow : Window
         var capacity = Math.Clamp((int)((_screen.Width / dpi - 76) / Pitch) - 2, 1, MaxVisibleApps);
         foreach (var tile in _tiles) _surface.Children.Remove(tile.Button);
         _tiles.Clear();
-        AddTile("▦", "启动台", () => ShowApplications(false));
+        var launchGrid = new UniformGrid { Rows = 3, Columns = 3, Width = _size * .52, Height = _size * .52 };
+        for (var i = 0; i < 9; i++)
+            launchGrid.Children.Add(new Border { Margin = new Thickness(1), CornerRadius = new CornerRadius(2), Background = DockGlass.Ink });
+        AddTile(launchGrid, "启动台", () => ShowApplications(false));
         foreach (var path in paths.Take(capacity)) AddAppTile(path);
-        AddTile("⚙", "Dock 设置与恢复", () => ShowMenu(_tiles[^1].Button, menu =>
+        var gear = new TextBlock { Text = "\uE713", FontFamily = new FontFamily("Segoe MDL2 Assets"), Foreground = DockGlass.Ink,
+            FontSize = _size * .5, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        AddTile(gear, "Dock 设置与恢复", () => ShowMenu(_tiles[^1].Button, menu =>
         {
             AddMenuItem(menu, "选择要固定的应用…", () => Dispatcher.BeginInvoke(new Action(() => ShowApplications(true))));
             foreach (var path in paths.Skip(capacity))
@@ -166,6 +209,7 @@ internal sealed class DockWindow : Window
         Width = _tiles.Count * Pitch + 76;
         Height = _size * 1.75 + 41;
         _plate.Height = TileSize + 10;
+        _plate.CornerRadius = new CornerRadius(_plate.Height * .40);
         _plate.Width = _tiles.Count * Pitch + 20;
         Canvas.SetLeft(_plate, 28);
         Canvas.SetTop(_plate, Height - _plate.Height - 4);
@@ -176,9 +220,21 @@ internal sealed class DockWindow : Window
     private void AddAppTile(string path)
     {
         var title = Path.GetFileNameWithoutExtension(path);
-        var icon = IconFor(path) ?? IconFor(Identity(path));
-        var button = AddTile(icon is null ? title[..Math.Min(2, title.Length)] : new Image { Source = icon, Width = _size * .82, Height = _size * .82 }, title, () => UseApp(path));
-        var dot = new Border { Width = 5, Height = 5, CornerRadius = new CornerRadius(3), Background = Brushes.LightSkyBlue, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 1) };
+        var label = new TextBlock
+        {
+            Text = title[..Math.Min(2, title.Length)], HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var icon = new Image { Width = _size * .96, Height = _size * .96 };
+        RenderOptions.SetBitmapScalingMode(icon, BitmapScalingMode.HighQuality);
+        var iconContent = new Grid();
+        iconContent.Children.Add(label);
+        iconContent.Children.Add(icon);
+        var button = AddTile(iconContent, title, () => UseApp(path));
+        var basePlate = (Border)button.Content;
+        var identity = Identity(path);
+        _ = LoadIcon(path, identity, icon, label, basePlate);
+        var dot = new Border { Width = 5, Height = 5, CornerRadius = new CornerRadius(3), Background = DockGlass.Ink, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 1) };
         var content = new Grid();
         content.Children.Add(new ContentPresenter { Content = button.Content, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
         content.Children.Add(dot);
@@ -234,6 +290,16 @@ internal sealed class DockWindow : Window
         };
     }
 
+    private static async Task LoadIcon(string path, string identity, Image icon, TextBlock label, Border basePlate)
+    {
+        var bitmap = await Task.Run(() => DockIcons.Load(path) ?? DockIcons.Load(identity));
+        if (bitmap is null) return;
+        icon.Source = bitmap;
+        label.Visibility = Visibility.Collapsed;
+        basePlate.BorderThickness = new Thickness(0);
+        basePlate.Background = Brushes.Transparent;
+    }
+
     private bool IsPinned(string path) => _state.DockPinnedApps.Contains(path, StringComparer.OrdinalIgnoreCase);
 
     private void ClearDrag()
@@ -250,8 +316,8 @@ internal sealed class DockWindow : Window
         {
             Child = content as UIElement,
             Width = _size, Height = _size, CornerRadius = new CornerRadius(_size * .24),
-            Background = new LinearGradientBrush(Color.FromArgb(168, 122, 142, 169), Color.FromArgb(140, 50, 63, 84), 90),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(120, 207, 225, 248)), BorderThickness = new Thickness(1),
+            Background = DockGlass.Gradient(0xEEFFFFFF, 0xB5D0DFF4),
+            BorderBrush = DockGlass.Rim, BorderThickness = new Thickness(1),
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 0, 0)
         };
         var scale = new ScaleTransform(1, 1);
@@ -269,7 +335,7 @@ internal sealed class DockWindow : Window
         var template = new ControlTemplate(typeof(Button)) { VisualTree = hitArea };
         var button = new Button
         {
-            Content = content, Width = TileSize, Height = TileSize, FontSize = _size * .49, Foreground = Brushes.White, Template = template,
+            Content = content, Width = TileSize, Height = TileSize, FontSize = _size * .49, Foreground = DockGlass.Ink, Template = template,
             ToolTip = title, Cursor = Cursors.Hand, RenderTransform = transform, RenderTransformOrigin = new Point(.5, .82)
         };
         AutomationProperties.SetName(button, title);
@@ -283,14 +349,31 @@ internal sealed class DockWindow : Window
 
     private void UseApp(string path)
     {
+        var anchor = _tiles.Select(tile => tile.Button).FirstOrDefault(button =>
+            button.Tag is ValueTuple<string, Border> tag && string.Equals(tag.Item1, path, StringComparison.OrdinalIgnoreCase)) ?? _tiles[^1].Button;
+        if (!OpenPreview(path, anchor, true)) Launch(path);
+    }
+
+    private bool OpenPreview(string path, Button anchor, bool activate)
+    {
         var matches = _windows.Where(window => string.Equals(window.Path, Identity(path), StringComparison.OrdinalIgnoreCase) &&
             DockWindows.IsWindow(window.Handle)).ToArray();
-        if (matches.Length == 0) { Launch(path); return; }
+        if (matches.Length == 0) return false;
+        if (string.Equals(path, _previewPath, StringComparison.OrdinalIgnoreCase) && _panel is DockPreviewWindow) return true;
         _panel?.Close();
-        var preview = new DockPreviewWindow(this, matches);
+        var point = anchor.PointToScreen(new Point(anchor.ActualWidth / 2, 0));
+        var preview = new DockPreviewWindow(this, point, matches, activate);
         _panel = preview;
-        preview.Closed += (_, _) => { if (ReferenceEquals(_panel, preview)) _panel = null; };
+        _previewPath = path;
+        _closePreviewAt = _clock.Elapsed + TimeSpan.FromMilliseconds(300);
+        preview.Closed += (_, _) =>
+        {
+            if (!ReferenceEquals(_panel, preview)) return;
+            _panel = null;
+            _previewPath = null;
+        };
         preview.Show();
+        return true;
     }
 
     private static void Launch(string path)
@@ -306,7 +389,7 @@ internal sealed class DockWindow : Window
     {
         _panel?.Close();
         var entries = _windows.Select(window => new DockAppPicker.ApplicationEntry(Path.GetFileNameWithoutExtension(window.Path), window.Path));
-        var picker = new DockAppPicker(pin, entries, path => IconFor(path) ?? IconFor(Identity(path))) { Owner = this };
+        var picker = new DockAppPicker(pin, entries, DockIcons.Load) { Owner = this };
         _panel = picker;
         try
         {
@@ -328,7 +411,9 @@ internal sealed class DockWindow : Window
     private void ShowMenu(Button anchor, Action<ContextMenu> fill)
     {
         if (_menuOpen) return;
+        if (_panel is DockPreviewWindow preview) preview.Close();
         var menu = new ContextMenu { PlacementTarget = anchor, Placement = System.Windows.Controls.Primitives.PlacementMode.Top };
+        DockGlass.StyleMenu(menu);
         fill(menu);
         _menuOpen = true;
         menu.Closed += (_, _) => _menuOpen = false;
@@ -340,24 +425,6 @@ internal sealed class DockWindow : Window
         var item = new MenuItem { Header = title };
         item.Click += (_, _) => execute();
         menu.Items.Add(item);
-    }
-
-    private ImageSource? IconFor(string path)
-    {
-        if (_icons.TryGetValue(path, out var cached)) return cached;
-        if (_icons.Count >= 128) _icons.Clear();
-        ImageSource? image = null;
-        try
-        {
-            using var icon = System.Drawing.Icon.ExtractAssociatedIcon(path);
-            if (icon is not null)
-            {
-                image = Imaging.CreateBitmapSourceFromHIcon(icon.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-                image.Freeze();
-            }
-        }
-        catch (Exception ex) when (ex is ArgumentException or IOException or System.ComponentModel.Win32Exception) { }
-        return _icons[path] = image;
     }
 
     private void Place()
@@ -381,8 +448,8 @@ internal sealed class DockWindow : Window
         var now = _clock.Elapsed;
         var dt = Math.Clamp((now - _lastFrame).TotalSeconds, 0, .05);
         _lastFrame = now;
-        var blend = 1 - Math.Exp(-dt * 20);
-        _reveal += ((_targetVisible ? 1 : 0) - _reveal) * blend;
+        var blend = 1 - Math.Exp(-dt * 15);
+        _reveal += ((_targetVisible ? 1 : 0) - _reveal) * (1 - Math.Exp(-dt * 23));
         if (!_targetVisible && _reveal < .012)
         {
             CompositionTarget.Rendering -= Animate;
@@ -403,7 +470,8 @@ internal sealed class DockWindow : Window
             var influence = hover ? Math.Exp(-distance * distance / 1.55) : 0;
             var scale = tile.Scale.ScaleX + (1 + .48 * influence - tile.Scale.ScaleX) * blend;
             tile.Scale.ScaleX = tile.Scale.ScaleY = scale;
-            tile.Position.X += (Math.Clamp(distance, -2, 2) * 16 * influence - tile.Position.X) * blend;
+            var spread = hover ? 19 * Math.Tanh(distance * 1.4) : 0;
+            tile.Position.X += (spread - tile.Position.X) * blend;
             tile.Position.Y = slide;
         }
     }
