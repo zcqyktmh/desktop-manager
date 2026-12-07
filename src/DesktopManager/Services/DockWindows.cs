@@ -35,6 +35,12 @@ internal static class DockWindows
         return windows;
     }
 
+    internal static bool IsCurrentProcessWindow(nint window)
+    {
+        GetWindowThreadProcessId(window, out var processId);
+        return processId == Environment.ProcessId;
+    }
+
     internal static nint ForegroundWindow => GetForegroundWindow();
 
     internal static void Minimize(nint window) => ShowWindowAsync(window, 6);

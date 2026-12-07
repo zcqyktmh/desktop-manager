@@ -45,7 +45,7 @@ internal sealed class DockWindow : Window
     private string? _previewPath;
     private TimeSpan _previewAt;
     private string? _clickedPath;
-    private nint _foregroundBeforeDock;
+    private nint _lastApplicationForeground;
     private TimeSpan _closePreviewAt;
     private double _reveal;
     private Point? _dragOrigin;
@@ -93,25 +93,11 @@ internal sealed class DockWindow : Window
 
     private Action OpenSettings { get; }
 
-    protected override void OnSourceInitialized(EventArgs e)
-    {
-        base.OnSourceInitialized(e);
-        if (PresentationSource.FromVisual(this) is HwndSource source) source.AddHook(CaptureForeground);
-    }
-
-    private nint CaptureForeground(nint handle, int message, nint wParam, nint lParam, ref bool handled)
-    {
-        const int MouseActivate = 0x0021;
-        if (message == MouseActivate)
-        {
-            var foreground = DockWindows.ForegroundWindow;
-            if (foreground != handle) _foregroundBeforeDock = foreground;
-        }
-        return 0;
-    }
-
     private void CheckEdge(object? sender, EventArgs e)
     {
+        var foreground = DockWindows.ForegroundWindow;
+        if (foreground != 0 && !DockWindows.IsCurrentProcessWindow(foreground))
+            _lastApplicationForeground = foreground;
         if (_panel is DockAppPicker { IsLaunchpad: true })
         {
             _targetVisible = false;
@@ -411,6 +397,8 @@ internal sealed class DockWindow : Window
 
     private void UseApp(string path)
     {
+        var foreground = DockWindows.ForegroundWindow;
+        if (DockWindows.IsCurrentProcessWindow(foreground)) foreground = _lastApplicationForeground;
         _clickedPath = path;
         if (_panel is DockPreviewWindow preview) preview.Close();
         var identity = Identity(path);
@@ -419,11 +407,12 @@ internal sealed class DockWindow : Window
         if (target is null) Launch(path);
         else
         {
-            var foreground = DockWindows.ForegroundWindow;
-            if (foreground == new WindowInteropHelper(this).Handle) foreground = _foregroundBeforeDock;
-            _foregroundBeforeDock = 0;
             if (foreground != target.Handle) DockWindows.Activate(target.Handle);
-            else if (_state.DockRepeatClickAction == "Minimize") DockWindows.Minimize(target.Handle);
+            else if (_state.DockRepeatClickAction == "Minimize")
+            {
+                _lastApplicationForeground = 0;
+                DockWindows.Minimize(target.Handle);
+            }
             else if (_state.DockRepeatClickAction == "Maximize") DockWindows.ToggleMaximized(target.Handle);
             else DockWindows.Activate(target.Handle);
         }
