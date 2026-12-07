@@ -68,4 +68,5 @@
     <sys:String x:Key="SettingsIndependentDockDescription">Hide the Windows taskbar and move the pointer to the bottom edge to reveal the Dock.</sys:String>
     <sys:String x:Key="SettingsDockAlwaysVisible">Keep Dock visible</sys:String>
     <sys:String x:Key="SettingsDockSize">Dock icon size</sys:String>
+    <sys:String x:Key="SettingsLaunchpadIconSize">Launchpad icon size</sys:String>
 </ResourceDictionary>

@@ -62,6 +62,16 @@ public partial class SettingsWindow : Window
         DockSizeSlider.PreviewMouseLeftButtonUp += (_, _) => _save();
         DockSizeSlider.PreviewKeyUp += (_, _) => _save();
         DockSizeSlider.LostKeyboardFocus += (_, _) => _save();
+        LaunchpadIconSizeSlider.Value = Math.Clamp(state.LaunchpadIconSize, 48, 88);
+        LaunchpadIconSizeValue.Text = $"{(int)LaunchpadIconSizeSlider.Value} px";
+        LaunchpadIconSizeSlider.ValueChanged += (_, _) =>
+        {
+            _state.LaunchpadIconSize = (int)LaunchpadIconSizeSlider.Value;
+            LaunchpadIconSizeValue.Text = $"{_state.LaunchpadIconSize} px";
+        };
+        LaunchpadIconSizeSlider.PreviewMouseLeftButtonUp += (_, _) => _save();
+        LaunchpadIconSizeSlider.PreviewKeyUp += (_, _) => _save();
+        LaunchpadIconSizeSlider.LostKeyboardFocus += (_, _) => _save();
         StartupCheck.IsChecked = state.StartWithWindows;
         TrayCheck.IsChecked = state.CloseToTray;
         SystemInfoCardCheck.IsChecked = state.SystemInfoCardEnabled;

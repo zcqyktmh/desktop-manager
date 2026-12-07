@@ -141,6 +141,7 @@ public sealed class AppDataStore
             if (!bookmarkGroups.Contains(bookmark.Group)) bookmark.Group = "未分组";
         state.DesktopAssignments = new Dictionary<string, string>(state.DesktopAssignments ?? [], StringComparer.OrdinalIgnoreCase);
         state.HiddenTaskbarItems ??= [];
+        state.LaunchpadIconSize = Math.Clamp(state.LaunchpadIconSize, 48, 88);
         state.DockSize = Math.Clamp(state.DockSize, 32, 72);
         state.DockPinnedApps = (state.DockPinnedApps ?? []).Where(path => !string.IsNullOrWhiteSpace(path))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();

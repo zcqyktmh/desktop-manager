@@ -406,7 +406,7 @@ internal sealed class DockWindow : Window
     {
         _panel?.Close();
         var entries = _windows.Select(window => new DockAppPicker.ApplicationEntry(Path.GetFileNameWithoutExtension(window.Path), window.Path));
-        var picker = new DockAppPicker(pin, entries, DockIcons.Load, _screen);
+        var picker = new DockAppPicker(pin, entries, DockIcons.Load, _screen, _state.LaunchpadIconSize);
         _panel = picker;
         if (!pin)
         {

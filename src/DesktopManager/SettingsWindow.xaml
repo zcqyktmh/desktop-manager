@@ -305,6 +305,12 @@
                                 <Slider x:Name="DockSizeSlider" Grid.Column="1" Minimum="32" Maximum="72" TickFrequency="4" IsSnapToTickEnabled="True" VerticalAlignment="Center" Style="{StaticResource MacSlider}" AutomationProperties.Name="{DynamicResource SettingsDockSize}"/>
                                 <TextBlock x:Name="DockSizeValue" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                             </Grid>
+                            <Grid MinHeight="46">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="150"/><ColumnDefinition Width="51"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="{DynamicResource SettingsLaunchpadIconSize}" VerticalAlignment="Center"/>
+                                <Slider x:Name="LaunchpadIconSizeSlider" Grid.Column="1" Minimum="48" Maximum="88" TickFrequency="4" IsSnapToTickEnabled="True" VerticalAlignment="Center" Style="{StaticResource MacSlider}" AutomationProperties.Name="{DynamicResource SettingsLaunchpadIconSize}"/>
+                                <TextBlock x:Name="LaunchpadIconSizeValue" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            </Grid>
                             </StackPanel>
                         </Border>
                         <TextBlock Text="{DynamicResource SettingsDataBackup}" FontWeight="SemiBold" FontSize="15" Margin="2,10,0,8"/>

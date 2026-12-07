@@ -68,4 +68,5 @@
     <sys:String x:Key="SettingsIndependentDockDescription">隐藏 Windows 任务栏，鼠标移到屏幕底边时显示 Dock。</sys:String>
     <sys:String x:Key="SettingsDockAlwaysVisible">常驻显示 Dock</sys:String>
     <sys:String x:Key="SettingsDockSize">Dock 图标大小</sys:String>
+    <sys:String x:Key="SettingsLaunchpadIconSize">启动台图标大小</sys:String>
 </ResourceDictionary>

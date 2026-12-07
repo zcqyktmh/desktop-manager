@@ -50,7 +50,7 @@ internal sealed class DockAppPicker : Window
     public bool IsLaunchpad => !_pin;
 
     public DockAppPicker(bool pin, IEnumerable<ApplicationEntry> running, Func<string, ImageSource?> readIcon,
-        System.Drawing.Rectangle monitor)
+        System.Drawing.Rectangle monitor, int iconSize = 72)
     {
         _pin = pin;
         _readIcon = readIcon;
@@ -182,7 +182,7 @@ internal sealed class DockAppPicker : Window
         {
             _apps.DisplayMemberPath = nameof(ApplicationEntry.Name);
         }
-        else ConfigureLaunchGrid();
+        else ConfigureLaunchGrid(Math.Clamp(iconSize, 48, 88));
         layout.Children.Add(_apps);
         var surface = new Border
         {
@@ -343,7 +343,7 @@ internal sealed class DockAppPicker : Window
         else Close();
     }
 
-    private void ConfigureLaunchGrid()
+    private void ConfigureLaunchGrid(int iconSize)
     {
         var grid = new FrameworkElementFactory(typeof(UniformGrid));
         grid.SetValue(UniformGrid.ColumnsProperty, 6);
@@ -357,8 +357,8 @@ internal sealed class DockAppPicker : Window
         var tile = new FrameworkElementFactory(typeof(StackPanel));
         tile.SetValue(MarginProperty, new Thickness(0, 7, 0, 7));
         var basePlate = new FrameworkElementFactory(typeof(Border));
-        basePlate.SetValue(WidthProperty, 72.0);
-        basePlate.SetValue(HeightProperty, 72.0);
+        basePlate.SetValue(WidthProperty, (double)iconSize);
+        basePlate.SetValue(HeightProperty, (double)iconSize);
         basePlate.SetValue(Border.CornerRadiusProperty, new CornerRadius(17));
         var overlay = new FrameworkElementFactory(typeof(Grid));
         var initial = new FrameworkElementFactory(typeof(TextBlock));
