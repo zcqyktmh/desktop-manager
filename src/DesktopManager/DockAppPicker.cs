@@ -357,9 +357,9 @@ internal sealed class DockAppPicker : Window
         var tile = new FrameworkElementFactory(typeof(StackPanel));
         tile.SetValue(MarginProperty, new Thickness(0, 7, 0, 7));
         var basePlate = new FrameworkElementFactory(typeof(Border));
-        basePlate.SetValue(WidthProperty, 88.0);
-        basePlate.SetValue(HeightProperty, 88.0);
-        basePlate.SetValue(Border.CornerRadiusProperty, new CornerRadius(20));
+        basePlate.SetValue(WidthProperty, 72.0);
+        basePlate.SetValue(HeightProperty, 72.0);
+        basePlate.SetValue(Border.CornerRadiusProperty, new CornerRadius(17));
         var overlay = new FrameworkElementFactory(typeof(Grid));
         var initial = new FrameworkElementFactory(typeof(TextBlock));
         initial.SetBinding(TextBlock.TextProperty, new Binding(nameof(LaunchTile.Initial)));
