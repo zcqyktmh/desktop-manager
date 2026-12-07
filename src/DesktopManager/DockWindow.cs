@@ -44,6 +44,7 @@ internal sealed class DockWindow : Window
     private Button? _hoverTile;
     private string? _previewPath;
     private TimeSpan _previewAt;
+    private string? _clickedPath;
     private TimeSpan _closePreviewAt;
     private double _reveal;
     private Point? _dragOrigin;
@@ -148,6 +149,9 @@ internal sealed class DockWindow : Window
         var tile = _tiles.Select(item => item.Button).FirstOrDefault(button =>
             button.Tag is ValueTuple<string, Border> &&
             button.TransformToVisual(_surface).TransformBounds(new Rect(0, 0, button.ActualWidth, button.ActualHeight)).Contains(local));
+        if (_clickedPath is not null && tile?.Tag is ValueTuple<string, Border> clicked &&
+            string.Equals(clicked.Item1, _clickedPath, StringComparison.OrdinalIgnoreCase)) return;
+        _clickedPath = null;
         if (!ReferenceEquals(tile, _hoverTile))
         {
             _hoverTile = tile;
@@ -161,7 +165,7 @@ internal sealed class DockWindow : Window
         if (_panel is DockPreviewWindow old && now >= _closePreviewAt) old.Close();
         if (tile?.Tag is not ValueTuple<string, Border> next || now < _previewAt) return;
         _previewAt = TimeSpan.MaxValue;
-        OpenPreview(next.Item1, tile, false);
+        OpenPreview(next.Item1, tile);
     }
 
     private async Task RefreshWindows()
@@ -359,20 +363,24 @@ internal sealed class DockWindow : Window
 
     private void UseApp(string path)
     {
-        var anchor = _tiles.Select(tile => tile.Button).FirstOrDefault(button =>
-            button.Tag is ValueTuple<string, Border> tag && string.Equals(tag.Item1, path, StringComparison.OrdinalIgnoreCase)) ?? _tiles[^1].Button;
-        if (!OpenPreview(path, anchor, true)) Launch(path);
+        _clickedPath = path;
+        if (_panel is DockPreviewWindow preview) preview.Close();
+        var identity = Identity(path);
+        var target = DockWindows.List().FirstOrDefault(window =>
+            string.Equals(window.Path, identity, StringComparison.OrdinalIgnoreCase));
+        if (target is null) Launch(path);
+        else DockWindows.Activate(target.Handle);
     }
 
-    private bool OpenPreview(string path, Button anchor, bool activate)
+    private void OpenPreview(string path, Button anchor)
     {
         var matches = _windows.Where(window => string.Equals(window.Path, Identity(path), StringComparison.OrdinalIgnoreCase) &&
             DockWindows.IsWindow(window.Handle)).ToArray();
-        if (matches.Length == 0) return false;
-        if (string.Equals(path, _previewPath, StringComparison.OrdinalIgnoreCase) && _panel is DockPreviewWindow) return true;
+        if (matches.Length == 0) return;
+        if (string.Equals(path, _previewPath, StringComparison.OrdinalIgnoreCase) && _panel is DockPreviewWindow) return;
         _panel?.Close();
         var point = anchor.PointToScreen(new Point(anchor.ActualWidth / 2, 0));
-        var preview = new DockPreviewWindow(this, point, matches, activate);
+        var preview = new DockPreviewWindow(this, point, matches, false);
         _panel = preview;
         _previewPath = path;
         _closePreviewAt = _clock.Elapsed + TimeSpan.FromMilliseconds(300);
@@ -383,7 +391,6 @@ internal sealed class DockWindow : Window
             _previewPath = null;
         };
         preview.Show();
-        return true;
     }
 
     private static void Launch(string path)
@@ -491,7 +498,8 @@ internal sealed class DockWindow : Window
             var tile = _tiles[i];
             var distance = (38 + Pitch * i + TileSize / 2 - cursor.X) / Pitch;
             var influence = hover ? Math.Exp(-distance * distance / 1.55) : 0;
-            var scale = Follow(tile.Scale.ScaleX, 1 + .52 * influence, ref tile.ScaleVelocity, dt, response, damping);
+            var pressed = tile.Button.IsPressed ? .10 : 0;
+            var scale = Follow(tile.Scale.ScaleX, 1 + .52 * influence - pressed, ref tile.ScaleVelocity, dt, response, damping);
             tile.Scale.ScaleX = tile.Scale.ScaleY = scale;
             var spread = hover ? Pitch * .39 * Math.Tanh(distance * 1.05) : 0;
             tile.Position.X = Follow(tile.Position.X, spread, ref tile.PositionVelocity, dt, response, damping);
