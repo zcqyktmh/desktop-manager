@@ -495,7 +495,7 @@ internal sealed class DockAppPicker : Window
         if (_state.LaunchpadHideSystemApps) entries = entries.Where(app => !app.SystemApp);
         if (_folder is not null)
             return entries.Where(app => _automaticFolder
-                ? app.Category == _folder && !_state.LaunchpadFolders.ContainsKey(app.Path)
+                ? AutoCategory(app) == _folder && !_state.LaunchpadFolders.ContainsKey(app.Path)
                 : _state.LaunchpadFolders.TryGetValue(app.Path, out var folder) &&
                     string.Equals(folder, _folder, StringComparison.OrdinalIgnoreCase)).ToArray();
         if (_category.SelectedIndex > 0 && _category.SelectedItem is string category)
@@ -508,10 +508,35 @@ internal sealed class DockAppPicker : Window
         var unassigned = apps.Where(app => !_state.LaunchpadFolders.ContainsKey(app.Path));
         if (!_state.LaunchpadAutoOrganize) return manualFolders.Concat(unassigned).ToArray();
 
-        var automaticFolders = unassigned.Select(app => app.Category).Distinct().Order()
-            .Select(category => new ApplicationEntry(manualNames.Contains(category) ? $"{category} · 自动" : category,
-                "", Category: category, Folder: true, AutomaticFolder: true));
-        return manualFolders.Concat(automaticFolders).ToArray();
+        var groups = unassigned.GroupBy(AutoCategory).ToArray();
+        var automaticFolders = groups.Where(group => group.Key is not null && group.Count() > 1)
+            .OrderBy(group => group.Key)
+            .Select(group => new ApplicationEntry(manualNames.Contains(group.Key!) ? $"{group.Key} · 自动" : group.Key!,
+                "", Category: group.Key!, Folder: true, AutomaticFolder: true));
+        var looseApps = groups.Where(group => group.Key is null || group.Count() == 1).SelectMany(group => group);
+        return manualFolders.Concat(automaticFolders).Concat(looseApps.OrderBy(app => app.Name)).ToArray();
+    }
+
+    private static readonly (string Category, string[] Keywords)[] AutomaticCategories =
+    [
+        ("浏览器", ["浏览器", "chrome", "firefox", "microsoft edge", "brave", "vivaldi", "opera browser"]),
+        ("通讯与会议", ["微信", "we chat", "wechat", "钉钉", "飞书", "腾讯会议", "zoom", "microsoft teams", "slack", "discord", "telegram", "qq"]),
+        ("办公与文档", ["office", "word", "excel", "powerpoint", "onenote", "outlook", "wps", "libreoffice", "acrobat", "pdf", "文档"]),
+        ("开发工具", ["visual studio", "vscode", "cursor", "jetbrains", "pycharm", "intellij", "docker", "git", "postman", "开发"]),
+        ("图像与设计", ["photoshop", "illustrator", "figma", "blender", "gimp", "krita", "设计", "绘图"]),
+        ("影音播放", ["vlc", "potplayer", "spotify", "foobar", "网易云音乐", "音乐", "播放器", "视频"]),
+        ("游戏与平台", ["steam", "epic games", "xbox", "battle.net", "游戏"]),
+        ("网络与远程", ["vpn", "clash", "anydesk", "teamviewer", "todesk", "远程桌面", "向日葵"]),
+        ("文件与压缩", ["7-zip", "winrar", "bandizip", "onedrive", "dropbox", "压缩", "网盘"])
+    ];
+
+    private static string? AutoCategory(ApplicationEntry app)
+    {
+        if (app.SystemApp) return "Windows 系统";
+        var label = $"{app.Name} {app.Category}";
+        foreach (var (category, keywords) in AutomaticCategories)
+            if (keywords.Any(keyword => label.Contains(keyword, StringComparison.OrdinalIgnoreCase))) return category;
+        return null;
     }
 
     private static bool IsWindowsPath(string path) =>
@@ -605,8 +630,45 @@ internal sealed class DockAppPicker : Window
         var query = _search.Text.Trim();
         var entries = filtered ?? FilterEntries(query);
         var tiles = entries.Skip(page * PageSize).Take(PageSize).Select(app => new LaunchTile(app)).ToArray();
-        foreach (var tile in tiles) tile.SetIcon(Services.DockIcons.Cached(tile.Path));
+        foreach (var tile in tiles)
+        {
+            if (!tile.Folder)
+            {
+                tile.SetIcon(Services.DockIcons.Cached(tile.Path));
+                continue;
+            }
+            var members = _entries.Where(app => (!_state.LaunchpadHideSystemApps || !app.SystemApp) &&
+                (tile.AutomaticFolder
+                    ? !_state.LaunchpadFolders.ContainsKey(app.Path) && AutoCategory(app) == tile.Category
+                    : _state.LaunchpadFolders.TryGetValue(app.Path, out var folder) &&
+                        string.Equals(folder, tile.Name, StringComparison.OrdinalIgnoreCase)));
+            tile.SetIcon(DrawFolder(members.Take(4).ToArray()));
+        }
         return tiles;
+    }
+
+    private static ImageSource DrawFolder(ApplicationEntry[] members)
+    {
+        var drawing = new DrawingGroup();
+        using (var canvas = drawing.Open())
+        {
+            canvas.DrawRoundedRectangle(DockGlass.Gradient(0xD5E7F5FF, 0x847788BF), new Pen(DockGlass.Rim, 1),
+                new Rect(2, 2, 68, 68), 17, 17);
+            canvas.DrawRoundedRectangle(DockGlass.Solid(0x24213963), null, new Rect(9, 9, 54, 54), 12, 12);
+            uint[] swatches = [0xFF679BE5, 0xFF8A83CD, 0xFF5EB3AA, 0xFFD396A8];
+            for (var i = 0; i < members.Length; i++)
+            {
+                var bounds = new Rect(14 + i % 2 * 24, 14 + i / 2 * 24, 20, 20);
+                canvas.DrawRoundedRectangle(DockGlass.Gradient(0xDFFFFFFF, swatches[i]), null, bounds, 5, 5);
+                if (Services.DockIcons.Cached(members[i].Path) is ImageSource icon)
+                {
+                    bounds.Inflate(-2, -2);
+                    canvas.DrawImage(icon, bounds);
+                }
+            }
+        }
+        drawing.Freeze();
+        return new DrawingImage(drawing);
     }
 
     private async Task LoadIcons(LaunchTile[] tiles, int generation)
