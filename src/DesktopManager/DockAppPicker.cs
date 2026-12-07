@@ -184,7 +184,11 @@ internal sealed class DockAppPicker : Window
         }
         else
         {
-            var fullscreen = new Grid { Background = DockGlass.Panel };
+            var backdrop = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+            backdrop.GradientStops.Add(new GradientStop(Color.FromArgb(215, 28, 68, 87), 0));
+            backdrop.GradientStops.Add(new GradientStop(Color.FromArgb(194, 54, 63, 102), .52));
+            backdrop.GradientStops.Add(new GradientStop(Color.FromArgb(218, 59, 41, 77), 1));
+            var fullscreen = new Grid { Background = backdrop };
             var gridBounds = new Border
             {
                 Child = layout, MaxWidth = 1060, MaxHeight = 720, Margin = new Thickness(20),
@@ -198,7 +202,7 @@ internal sealed class DockAppPicker : Window
             Content = fullscreen;
             SourceInitialized += (_, _) => FillMonitor(monitor);
             Loaded += (_, _) => FillMonitor(monitor);
-            Deactivated += (_, _) => { if (!_closed) Close(); };
+            Deactivated += (_, _) => Dispatcher.BeginInvoke(new Action(() => { if (!_closed && !IsActive) Close(); }));
             surface = gridBounds;
         }
         PreviewKeyDown += (_, e) =>
