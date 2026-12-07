@@ -18,12 +18,14 @@ namespace DesktopManager;
 
 internal sealed class DockAppPicker : Window
 {
-    internal sealed record ApplicationEntry(string Name, string Path, string Category = "其他应用", bool SystemApp = false, bool Folder = false);
+    internal sealed record ApplicationEntry(string Name, string Path, string Category = "其他应用", bool SystemApp = false, bool Folder = false, bool AutomaticFolder = false);
     private sealed class LaunchTile(ApplicationEntry entry) : System.ComponentModel.INotifyPropertyChanged
     {
         public string Name => entry.Name;
         public string Path => entry.Path;
         public bool Folder => entry.Folder;
+        public bool AutomaticFolder => entry.AutomaticFolder;
+        public string Category => entry.Category;
         public string Initial => Folder ? "▤" : Name.Length == 0 ? "?" : Name[..1];
         public ImageSource? Icon { get; private set; }
         public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
@@ -53,6 +55,7 @@ internal sealed class DockAppPicker : Window
     private readonly Action? _save;
     private bool _folderDialog;
     private string? _folder;
+    private bool _automaticFolder;
     private readonly TextBlock _pageLabel = new() { VerticalAlignment = VerticalAlignment.Center, MinWidth = 60, TextAlignment = TextAlignment.Center };
     private readonly Button _previous = new() { Content = "‹", Width = 34, Height = 29, ToolTip = "上一页" };
     private readonly Button _next = new() { Content = "›", Width = 34, Height = 29, ToolTip = "下一页" };
@@ -423,6 +426,20 @@ internal sealed class DockAppPicker : Window
             Refresh();
         };
         bar.Children.Add(hideSystem);
+        var autoOrganize = new CheckBox
+        {
+            Content = "自动整理", IsChecked = _state.LaunchpadAutoOrganize, Foreground = Brushes.White,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 0, 0, 0)
+        };
+        autoOrganize.Click += (_, _) =>
+        {
+            _state.LaunchpadAutoOrganize = autoOrganize.IsChecked == true;
+            if (_automaticFolder) _folder = null;
+            _save?.Invoke();
+            _page = 0;
+            Refresh();
+        };
+        bar.Children.Add(autoOrganize);
         DockPanel.SetDock(bar, Dock.Top);
         layout.Children.Add(bar);
 
@@ -477,16 +494,24 @@ internal sealed class DockAppPicker : Window
         if (_pin) return entries.ToArray();
         if (_state.LaunchpadHideSystemApps) entries = entries.Where(app => !app.SystemApp);
         if (_folder is not null)
-            return entries.Where(app => _state.LaunchpadFolders.TryGetValue(app.Path, out var folder) &&
-                string.Equals(folder, _folder, StringComparison.OrdinalIgnoreCase)).ToArray();
+            return entries.Where(app => _automaticFolder
+                ? app.Category == _folder && !_state.LaunchpadFolders.ContainsKey(app.Path)
+                : _state.LaunchpadFolders.TryGetValue(app.Path, out var folder) &&
+                    string.Equals(folder, _folder, StringComparison.OrdinalIgnoreCase)).ToArray();
         if (_category.SelectedIndex > 0 && _category.SelectedItem is string category)
             return entries.Where(app => app.Category == category).ToArray();
         if (query.Length > 0) return entries.ToArray();
         var apps = entries.ToArray();
-        var folders = apps.Where(app => _state.LaunchpadFolders.ContainsKey(app.Path))
-            .Select(app => _state.LaunchpadFolders[app.Path]).Distinct(StringComparer.OrdinalIgnoreCase).Order()
-            .Select(name => new ApplicationEntry(name, "", Folder: true));
-        return folders.Concat(apps.Where(app => !_state.LaunchpadFolders.ContainsKey(app.Path))).ToArray();
+        var manualNames = apps.Where(app => _state.LaunchpadFolders.ContainsKey(app.Path))
+            .Select(app => _state.LaunchpadFolders[app.Path]).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var manualFolders = manualNames.Order().Select(name => new ApplicationEntry(name, "", Folder: true));
+        var unassigned = apps.Where(app => !_state.LaunchpadFolders.ContainsKey(app.Path));
+        if (!_state.LaunchpadAutoOrganize) return manualFolders.Concat(unassigned).ToArray();
+
+        var automaticFolders = unassigned.Select(app => app.Category).Distinct().Order()
+            .Select(category => new ApplicationEntry(manualNames.Contains(category) ? $"{category} · 自动" : category,
+                "", Category: category, Folder: true, AutomaticFolder: true));
+        return manualFolders.Concat(automaticFolders).ToArray();
     }
 
     private static bool IsWindowsPath(string path) =>
@@ -606,7 +631,8 @@ internal sealed class DockAppPicker : Window
     {
         if (_apps.SelectedItem is LaunchTile { Folder: true } folder)
         {
-            _folder = folder.Name;
+            _automaticFolder = folder.AutomaticFolder;
+            _folder = _automaticFolder ? folder.Category : folder.Name;
             _search.Text = "";
             _page = 0;
             Refresh();

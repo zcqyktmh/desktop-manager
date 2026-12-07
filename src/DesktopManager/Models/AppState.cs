@@ -18,6 +18,7 @@ public sealed class AppState
     public bool DockEnabled { get; set; }
     public bool DockAlwaysVisible { get; set; }
     public bool LaunchpadHideSystemApps { get; set; }
+    public bool LaunchpadAutoOrganize { get; set; } = true;
     public Dictionary<string, string> LaunchpadFolders { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public int LaunchpadIconSize { get; set; } = 72;
     public int DockSize { get; set; } = 48;
