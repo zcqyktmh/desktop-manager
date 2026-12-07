@@ -43,6 +43,9 @@ internal sealed class DockAppPicker : Window
     private readonly Func<string, ImageSource?> _readIcon;
     private int _page, _generation;
     private bool _closed;
+    private TouchDevice? _touch;
+    private Point _touchStart;
+    private LaunchTile? _touchTile;
     public string? SelectedPath { get; private set; }
     public bool IsLaunchpad => !_pin;
 
@@ -157,6 +160,15 @@ internal sealed class DockAppPicker : Window
             _apps.SelectedItem = tile;
             Confirm();
         };
+        if (!pin)
+        {
+            _apps.PreviewTouchDown += OnTouchDown;
+            _apps.PreviewTouchUp += OnTouchUp;
+            _apps.LostTouchCapture += (_, e) =>
+            {
+                if (e.TouchDevice == _touch) _touch = null;
+            };
+        }
         _apps.SelectionChanged += (_, _) => confirm.IsEnabled = _apps.SelectedItem is not null;
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
@@ -191,7 +203,7 @@ internal sealed class DockAppPicker : Window
             var fullscreen = new Grid { Background = backdrop };
             var gridBounds = new Border
             {
-                Child = layout, MaxWidth = 1060, MaxHeight = 720, Margin = new Thickness(20),
+                Child = layout, MaxWidth = 1440, MaxHeight = 920, Margin = new Thickness(12),
                 HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch
             };
             fullscreen.Children.Add(gridBounds);
@@ -225,6 +237,43 @@ internal sealed class DockAppPicker : Window
             _ = LoadCatalog(runningSnapshot);
         };
     }
+
+    private void OnTouchDown(object? sender, TouchEventArgs e)
+    {
+        e.Handled = true;
+        if (_touch is not null || !_apps.CaptureTouch(e.TouchDevice)) return;
+        _touch = e.TouchDevice;
+        _touchStart = e.GetTouchPoint(_apps).Position;
+        _touchTile = TileAt(_touchStart);
+    }
+
+    private void OnTouchUp(object? sender, TouchEventArgs e)
+    {
+        e.Handled = true;
+        if (e.TouchDevice != _touch) return;
+        var point = e.GetTouchPoint(_apps).Position;
+        var travel = point - _touchStart;
+        _touch = null;
+        _apps.ReleaseTouchCapture(e.TouchDevice);
+        if (Math.Abs(travel.X) >= 48 && Math.Abs(travel.X) > Math.Abs(travel.Y) * 1.3)
+        {
+            var next = travel.X < 0;
+            if ((next ? _next : _previous).IsEnabled)
+            {
+                _page += next ? 1 : -1;
+                Refresh();
+            }
+        }
+        else if (travel.Length <= 14 && _touchTile is not null && ReferenceEquals(_touchTile, TileAt(point)))
+        {
+            _apps.SelectedItem = _touchTile;
+            Confirm();
+        }
+    }
+
+    private LaunchTile? TileAt(Point point) =>
+        _apps.InputHitTest(point) is DependencyObject element &&
+        ItemsControl.ContainerFromElement(_apps, element) is ListBoxItem { Content: LaunchTile tile } ? tile : null;
 
     private void FillMonitor(System.Drawing.Rectangle bounds)
     {
@@ -308,9 +357,9 @@ internal sealed class DockAppPicker : Window
         var tile = new FrameworkElementFactory(typeof(StackPanel));
         tile.SetValue(MarginProperty, new Thickness(0, 7, 0, 7));
         var basePlate = new FrameworkElementFactory(typeof(Border));
-        basePlate.SetValue(WidthProperty, 72.0);
-        basePlate.SetValue(HeightProperty, 72.0);
-        basePlate.SetValue(Border.CornerRadiusProperty, new CornerRadius(17));
+        basePlate.SetValue(WidthProperty, 88.0);
+        basePlate.SetValue(HeightProperty, 88.0);
+        basePlate.SetValue(Border.CornerRadiusProperty, new CornerRadius(20));
         var overlay = new FrameworkElementFactory(typeof(Grid));
         var initial = new FrameworkElementFactory(typeof(TextBlock));
         initial.SetBinding(TextBlock.TextProperty, new Binding(nameof(LaunchTile.Initial)));
