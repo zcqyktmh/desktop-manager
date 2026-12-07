@@ -10,17 +10,21 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Microsoft.Win32;
+using System.Windows.Media.Imaging;
+using System.Windows.Media.Effects;
+using DesktopManager.Models;
 
 namespace DesktopManager;
 
 internal sealed class DockAppPicker : Window
 {
-    internal sealed record ApplicationEntry(string Name, string Path);
+    internal sealed record ApplicationEntry(string Name, string Path, string Category = "其他应用", bool SystemApp = false, bool Folder = false);
     private sealed class LaunchTile(ApplicationEntry entry) : System.ComponentModel.INotifyPropertyChanged
     {
         public string Name => entry.Name;
         public string Path => entry.Path;
-        public string Initial => Name.Length == 0 ? "?" : Name[..1];
+        public bool Folder => entry.Folder;
+        public string Initial => Folder ? "▤" : Name.Length == 0 ? "?" : Name[..1];
         public ImageSource? Icon { get; private set; }
         public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
         public void SetIcon(ImageSource? icon)
@@ -33,10 +37,22 @@ internal sealed class DockAppPicker : Window
 
     private const int PageSize = 24;
     private readonly TranslateTransform _pageMotion = new();
+    private readonly TranslateTransform _neighborMotion = new();
+    private readonly ListBox _neighbor = new() { IsHitTestVisible = false, Focusable = false, Visibility = Visibility.Collapsed };
+    private LaunchTile[] _neighborTiles = [];
+    private LaunchTile[] _visibleTiles = [];
+    private int _neighborDirection;
+    private bool? _verticalSwipe;
+    private bool _settling;
     private static Task<ApplicationEntry[]>? _catalog;
     private ApplicationEntry[] _entries = [];
     private readonly ListBox _apps = new();
     private readonly TextBox _search = new();
+    private readonly ComboBox _category = new() { Width = 160, Margin = new Thickness(0, 0, 12, 0) };
+    private readonly AppState _state;
+    private readonly Action? _save;
+    private bool _folderDialog;
+    private string? _folder;
     private readonly TextBlock _pageLabel = new() { VerticalAlignment = VerticalAlignment.Center, MinWidth = 60, TextAlignment = TextAlignment.Center };
     private readonly Button _previous = new() { Content = "‹", Width = 34, Height = 29, ToolTip = "上一页" };
     private readonly Button _next = new() { Content = "›", Width = 34, Height = 29, ToolTip = "下一页" };
@@ -46,14 +62,17 @@ internal sealed class DockAppPicker : Window
     private bool _closed;
     private TouchDevice? _touch;
     private Point _touchStart;
+    private long _touchDownAt;
     private LaunchTile? _touchTile;
     public string? SelectedPath { get; private set; }
     public bool IsLaunchpad => !_pin;
 
     public DockAppPicker(bool pin, IEnumerable<ApplicationEntry> running, Func<string, ImageSource?> readIcon,
-        System.Drawing.Rectangle monitor, int iconSize = 72)
+        System.Drawing.Rectangle monitor, int iconSize = 72, AppState? state = null, Action? save = null)
     {
         _pin = pin;
+        _state = state ?? new AppState();
+        _save = save;
         _readIcon = readIcon;
         Title = pin ? "选择要固定的应用" : "启动台";
         FontFamily = DockGlass.Typeface;
@@ -110,6 +129,7 @@ internal sealed class DockAppPicker : Window
         _search.BorderThickness = new Thickness(0);
         DockPanel.SetDock(searchBox, Dock.Top);
         layout.Children.Add(searchBox);
+        if (!pin) AddOrganizationControls(layout);
 
         var controls = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
         if (pin)
@@ -166,7 +186,7 @@ internal sealed class DockAppPicker : Window
             {
                 if (e.TouchDevice != _touch) return;
                 _touch = null;
-                SettlePage(_pageMotion.X);
+                SnapPages(0);
             };
         }
         _apps.SelectionChanged += (_, _) => confirm.IsEnabled = _apps.SelectedItem is not null;
@@ -183,7 +203,14 @@ internal sealed class DockAppPicker : Window
             _apps.DisplayMemberPath = nameof(ApplicationEntry.Name);
         }
         else ConfigureLaunchGrid(Math.Clamp(iconSize, 48, 88));
-        layout.Children.Add(_apps);
+        if (pin) layout.Children.Add(_apps);
+        else
+        {
+            var viewport = new Grid { ClipToBounds = true };
+            viewport.Children.Add(_apps);
+            viewport.Children.Add(_neighbor);
+            layout.Children.Add(viewport);
+        }
         var surface = new Border
         {
             CornerRadius = new CornerRadius(32), Background = DockGlass.Panel,
@@ -208,6 +235,9 @@ internal sealed class DockAppPicker : Window
             glow.GradientStops.Add(new GradientStop(Color.FromArgb(97, 112, 174, 206), 0));
             glow.GradientStops.Add(new GradientStop(Colors.Transparent, 1));
             fullscreen.Children.Add(new Border { Background = glow, IsHitTestVisible = false });
+            var wallpaperLayer = new Grid { IsHitTestVisible = false, ClipToBounds = true };
+            fullscreen.Children.Insert(0, wallpaperLayer);
+            Loaded += (_, _) => _ = LoadWallpaper(wallpaperLayer, backdrop);
             var gridBounds = new Border
             {
                 Child = layout, MaxWidth = 1440, MaxHeight = 920, Margin = new Thickness(12),
@@ -221,7 +251,7 @@ internal sealed class DockAppPicker : Window
             Content = fullscreen;
             SourceInitialized += (_, _) => FillMonitor(monitor);
             Loaded += (_, _) => FillMonitor(monitor);
-            Deactivated += (_, _) => Dispatcher.BeginInvoke(new Action(() => { if (!_closed && !IsActive) Close(); }));
+            Deactivated += (_, _) => Dispatcher.BeginInvoke(new Action(() => { if (!_closed && !_folderDialog && !IsActive) Close(); }));
             surface = gridBounds;
         }
         PreviewKeyDown += (_, e) =>
@@ -248,9 +278,11 @@ internal sealed class DockAppPicker : Window
     private void OnTouchDown(object? sender, TouchEventArgs e)
     {
         e.Handled = true;
-        if (_touch is not null || !_apps.CaptureTouch(e.TouchDevice)) return;
+        if (_settling || _touch is not null || !_apps.CaptureTouch(e.TouchDevice)) return;
         _touch = e.TouchDevice;
+        _verticalSwipe = null;
         _touchStart = e.GetTouchPoint(this).Position;
+        _touchDownAt = Environment.TickCount64;
         _touchTile = TileAt(e.GetTouchPoint(_apps).Position);
     }
 
@@ -259,9 +291,17 @@ internal sealed class DockAppPicker : Window
         if (e.TouchDevice != _touch) return;
         e.Handled = true;
         var travel = e.GetTouchPoint(this).Position - _touchStart;
-        if (Math.Abs(travel.X) < 14 || Math.Abs(travel.X) <= Math.Abs(travel.Y) * 1.3) return;
-        _pageMotion.BeginAnimation(TranslateTransform.XProperty, null);
-        _pageMotion.X = Math.Clamp(travel.X * .28, -120, 120);
+        if (_verticalSwipe is null)
+        {
+            if (travel.Length < 14) return;
+            _verticalSwipe = Math.Abs(travel.Y) > Math.Abs(travel.X);
+        }
+        var vertical = _verticalSwipe.Value;
+        var offset = vertical ? travel.Y : travel.X;
+        var direction = offset < 0 ? 1 : -1;
+        var extent = PageExtent(vertical);
+        ShowNeighbor(direction);
+        SetPageOffset(Math.Clamp(offset * (_neighborDirection == 0 ? .25 : 1), -extent, extent), vertical);
     }
 
     private void OnTouchUp(object? sender, TouchEventArgs e)
@@ -272,41 +312,220 @@ internal sealed class DockAppPicker : Window
         var travel = e.GetTouchPoint(this).Position - _touchStart;
         _touch = null;
         _apps.ReleaseTouchCapture(e.TouchDevice);
-        if (Math.Abs(travel.X) >= 48 && Math.Abs(travel.X) > Math.Abs(travel.Y) * 1.3)
+        if (_verticalSwipe is bool vertical)
         {
-            if (!TurnPage(travel.X < 0 ? 1 : -1)) SettlePage(_pageMotion.X);
+            var offset = vertical ? travel.Y : travel.X;
+            var direction = offset < 0 ? 1 : -1;
+            SnapPages(Math.Abs(offset) >= 48 && _neighborDirection == direction ? direction : 0);
         }
         else if (travel.Length <= 14 && _touchTile is not null && ReferenceEquals(_touchTile, TileAt(point)))
         {
+            if (Environment.TickCount64 - _touchDownAt >= 550 && !_touchTile.Folder)
+            {
+                ShowFolderMenu(_touchTile);
+                return;
+            }
             _apps.SelectedItem = _touchTile;
             Confirm();
         }
-        else SettlePage(_pageMotion.X);
     }
 
     private bool TurnPage(int direction)
     {
-        if (!(direction > 0 ? _next : _previous).IsEnabled) return false;
-        _page += direction;
-        Refresh();
-        SettlePage(direction * Math.Clamp(_apps.ActualWidth * .12, 60, 150));
+        if (_settling || _touch is not null || !(direction > 0 ? _next : _previous).IsEnabled) return false;
+        _verticalSwipe = false;
+        ShowNeighbor(direction);
+        SetPageOffset(0, false);
+        SnapPages(direction);
         return true;
     }
 
-    private void SettlePage(double offset)
+    private double PageExtent(bool vertical) => Math.Max(1, vertical ? _apps.ActualHeight : _apps.ActualWidth);
+
+    private void ShowNeighbor(int direction)
     {
-        _pageMotion.X = 0;
-        _pageMotion.BeginAnimation(TranslateTransform.XProperty,
-            new DoubleAnimation(offset, 0, TimeSpan.FromMilliseconds(220))
+        if (!(direction > 0 ? _next : _previous).IsEnabled) direction = 0;
+        if (_neighborDirection == direction) return;
+        _neighborDirection = direction;
+        _neighbor.Visibility = direction == 0 ? Visibility.Collapsed : Visibility.Visible;
+        if (direction == 0) return;
+        var tiles = CreateTiles(_page + direction);
+        _neighborTiles = tiles;
+        _neighbor.ItemsSource = tiles;
+        _ = LoadIcons(tiles.Where(tile => !tile.Folder && tile.Icon is null).ToArray(), _generation);
+    }
+
+    private void SetPageOffset(double offset, bool vertical)
+    {
+        var neighborOffset = offset + _neighborDirection * PageExtent(vertical);
+        _pageMotion.X = vertical ? 0 : offset;
+        _pageMotion.Y = vertical ? offset : 0;
+        _neighborMotion.X = vertical ? 0 : neighborOffset;
+        _neighborMotion.Y = vertical ? neighborOffset : 0;
+    }
+
+    private void SnapPages(int direction)
+    {
+        if (_settling) return;
+        var vertical = _verticalSwipe == true;
+        var property = vertical ? TranslateTransform.YProperty : TranslateTransform.XProperty;
+        var end = -direction * PageExtent(vertical);
+        var nextEnd = end + _neighborDirection * PageExtent(vertical);
+        _settling = true;
+        var generation = _generation;
+        var animation = new DoubleAnimation((double)_pageMotion.GetValue(property), end, TimeSpan.FromMilliseconds(240))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        animation.Completed += (_, _) =>
+        {
+            if (_closed) return;
+            _pageMotion.BeginAnimation(property, null);
+            _neighborMotion.BeginAnimation(property, null);
+            if (direction != 0 && generation == _generation)
             {
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-                FillBehavior = FillBehavior.Stop
-            });
+                _page += direction;
+                Refresh(_neighborTiles);
+            }
+            _neighborDirection = 0;
+            _neighbor.Visibility = Visibility.Collapsed;
+            _neighbor.ItemsSource = null;
+            SetPageOffset(0, vertical);
+            _settling = false;
+        };
+        _neighborMotion.BeginAnimation(property, new DoubleAnimation((double)_neighborMotion.GetValue(property), nextEnd, animation.Duration)
+        {
+            EasingFunction = animation.EasingFunction
+        });
+        _pageMotion.BeginAnimation(property, animation);
     }
 
     private LaunchTile? TileAt(Point point) =>
         _apps.InputHitTest(point) is DependencyObject element &&
         ItemsControl.ContainerFromElement(_apps, element) is ListBoxItem { Content: LaunchTile tile } ? tile : null;
+
+    private void AddOrganizationControls(DockPanel layout)
+    {
+        var bar = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 12) };
+        var back = new Button { Content = "返回全部", Margin = new Thickness(0, 0, 12, 0), Padding = new Thickness(10, 3, 10, 3) };
+        StyleLaunchButton(back);
+        back.Click += (_, _) => { _folder = null; _page = 0; Refresh(); };
+        bar.Children.Add(back);
+        AutomationProperties.SetName(_category, "应用分类");
+        _category.SelectionChanged += (_, _) => { _folder = null; _page = 0; Refresh(); };
+        bar.Children.Add(_category);
+        var hideSystem = new CheckBox { Content = "隐藏系统应用", IsChecked = _state.LaunchpadHideSystemApps, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center };
+        hideSystem.Click += (_, _) =>
+        {
+            _state.LaunchpadHideSystemApps = hideSystem.IsChecked == true;
+            _save?.Invoke();
+            _page = 0;
+            Refresh();
+        };
+        bar.Children.Add(hideSystem);
+        DockPanel.SetDock(bar, Dock.Top);
+        layout.Children.Add(bar);
+
+        _apps.PreviewMouseRightButtonUp += (_, e) =>
+        {
+            var tile = TileAt(e.GetPosition(_apps));
+            if (tile is null || tile.Folder) return;
+            e.Handled = true;
+            ShowFolderMenu(tile);
+        };
+    }
+
+    private void ShowFolderMenu(LaunchTile tile)
+    {
+        var menu = new ContextMenu { PlacementTarget = _apps, Placement = PlacementMode.MousePoint };
+        DockGlass.StyleMenu(menu);
+        void Add(string label, Action action)
+        {
+            var item = new MenuItem { Header = label };
+            item.Click += (_, _) => action();
+            menu.Items.Add(item);
+        }
+        Add("新建文件夹并移入…", () =>
+        {
+            _folderDialog = true;
+            try
+            {
+                var name = Microsoft.VisualBasic.Interaction.InputBox("为文件夹命名", "启动台").Trim();
+                if (name.Length is > 0 and <= 40) MoveToFolder(tile.Path, name);
+            }
+            finally { _folderDialog = false; }
+        });
+        foreach (var name in _state.LaunchpadFolders.Values.Distinct(StringComparer.OrdinalIgnoreCase).Order())
+            Add($"移入「{name}」", () => MoveToFolder(tile.Path, name));
+        if (_state.LaunchpadFolders.ContainsKey(tile.Path))
+            Add("移出文件夹", () => MoveToFolder(tile.Path, null));
+        menu.IsOpen = true;
+    }
+
+    private void MoveToFolder(string path, string? folder)
+    {
+        if (folder is null) _state.LaunchpadFolders.Remove(path);
+        else _state.LaunchpadFolders[path] = folder;
+        _save?.Invoke();
+        _page = 0;
+        Refresh();
+    }
+
+    private ApplicationEntry[] FilterEntries(string query)
+    {
+        var entries = _entries.Where(app => app.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase));
+        if (_pin) return entries.ToArray();
+        if (_state.LaunchpadHideSystemApps) entries = entries.Where(app => !app.SystemApp);
+        if (_folder is not null)
+            return entries.Where(app => _state.LaunchpadFolders.TryGetValue(app.Path, out var folder) &&
+                string.Equals(folder, _folder, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (_category.SelectedIndex > 0 && _category.SelectedItem is string category)
+            return entries.Where(app => app.Category == category).ToArray();
+        if (query.Length > 0) return entries.ToArray();
+        var apps = entries.ToArray();
+        var folders = apps.Where(app => _state.LaunchpadFolders.ContainsKey(app.Path))
+            .Select(app => _state.LaunchpadFolders[app.Path]).Distinct(StringComparer.OrdinalIgnoreCase).Order()
+            .Select(name => new ApplicationEntry(name, "", Folder: true));
+        return folders.Concat(apps.Where(app => !_state.LaunchpadFolders.ContainsKey(app.Path))).ToArray();
+    }
+
+    private static bool IsWindowsPath(string path) =>
+        path.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+
+    private async Task LoadWallpaper(Grid layer, Brush tint)
+    {
+        var configured = _state.WallpaperPath;
+        var bitmap = await Task.Run(() =>
+        {
+            try
+            {
+                var path = File.Exists(configured) ? configured : Registry.GetValue(@"HKEY_CURRENT_USER\Control Panel\Desktop", "WallPaper", "") as string;
+                if (!File.Exists(path))
+                    path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Microsoft", "Windows", "Themes", "TranscodedWallpaper");
+                if (!File.Exists(path)) return null;
+                using var file = File.OpenRead(path);
+                var image = new BitmapImage();
+                image.BeginInit();
+                image.StreamSource = file;
+                image.CacheOption = BitmapCacheOption.OnLoad;
+                image.DecodePixelWidth = 480;
+                image.EndInit();
+                image.Freeze();
+                return image;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or System.Runtime.InteropServices.COMException)
+            {
+                return null;
+            }
+        });
+        if (_closed || bitmap is null) return;
+        layer.Children.Add(new Image
+        {
+            Source = bitmap, Stretch = Stretch.UniformToFill, Effect = new BlurEffect { Radius = 35, RenderingBias = RenderingBias.Performance },
+            RenderTransformOrigin = new Point(.5, .5), RenderTransform = new ScaleTransform(1.07, 1.07)
+        });
+        layer.Children.Add(new Border { Background = tint, Opacity = .67 });
+    }
 
     private void FillMonitor(System.Drawing.Rectangle bounds)
     {
@@ -326,15 +545,20 @@ internal sealed class DockAppPicker : Window
             installed = [];
         }
         if (_closed) return;
-        _entries = installed.Concat(running).DistinctBy(app => app.Path, StringComparer.OrdinalIgnoreCase)
+        _entries = installed.Concat(running.Select(app => IsWindowsPath(app.Path) ? app with { Category = "Windows 系统", SystemApp = true } : app)).DistinctBy(app => app.Path, StringComparer.OrdinalIgnoreCase)
             .OrderBy(app => app.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
+        if (!_pin)
+        {
+            _category.ItemsSource = new[] { "全部分类" }.Concat(_entries.Select(app => app.Category).Distinct().Order()).ToArray();
+            _category.SelectedIndex = 0;
+        }
         Refresh();
     }
 
-    private void Refresh()
+    private void Refresh(LaunchTile[]? prepared = null)
     {
         var query = _search.Text.Trim();
-        var filtered = _entries.Where(app => app.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase)).ToArray();
+        var filtered = FilterEntries(query);
         if (_pin) _apps.ItemsSource = filtered;
         else
         {
@@ -343,12 +567,21 @@ internal sealed class DockAppPicker : Window
             _pageLabel.Text = filtered.Length == 0 ? "无结果" : $"{_page + 1} / {pages}";
             _previous.IsEnabled = _page > 0;
             _next.IsEnabled = _page + 1 < pages;
-            var tiles = filtered.Skip(_page * PageSize).Take(PageSize).Select(app => new LaunchTile(app)).ToArray();
-            foreach (var tile in tiles) tile.SetIcon(Services.DockIcons.Cached(tile.Path));
+            var tiles = prepared ?? CreateTiles(_page, filtered);
+
             _apps.ItemsSource = tiles;
-            _ = LoadIcons(tiles.Where(tile => tile.Icon is null).ToArray(), ++_generation);
+            _ = LoadIcons(tiles.Where(tile => !tile.Folder && tile.Icon is null).ToArray(), ++_generation);
         }
         _apps.SelectedIndex = _apps.Items.Count > 0 ? 0 : -1;
+    }
+
+    private LaunchTile[] CreateTiles(int page, ApplicationEntry[]? filtered = null)
+    {
+        var query = _search.Text.Trim();
+        var entries = filtered ?? FilterEntries(query);
+        var tiles = entries.Skip(page * PageSize).Take(PageSize).Select(app => new LaunchTile(app)).ToArray();
+        foreach (var tile in tiles) tile.SetIcon(Services.DockIcons.Cached(tile.Path));
+        return tiles;
     }
 
     private async Task LoadIcons(LaunchTile[] tiles, int generation)
@@ -371,6 +604,14 @@ internal sealed class DockAppPicker : Window
 
     private void Confirm()
     {
+        if (_apps.SelectedItem is LaunchTile { Folder: true } folder)
+        {
+            _folder = folder.Name;
+            _search.Text = "";
+            _page = 0;
+            Refresh();
+            return;
+        }
         SelectedPath = _apps.SelectedItem switch { ApplicationEntry app => app.Path, LaunchTile tile => tile.Path, _ => null };
         if (SelectedPath is null) return;
         if (_pin) DialogResult = true;
@@ -426,6 +667,15 @@ internal sealed class DockAppPicker : Window
         tile.AppendChild(label);
         _apps.ItemTemplate = new DataTemplate { VisualTree = tile };
         _apps.ItemContainerStyle = LaunchTileStyle();
+        _neighbor.ItemContainerStyle = _apps.ItemContainerStyle;
+        _neighbor.ItemTemplate = _apps.ItemTemplate;
+        _neighbor.ItemsPanel = _apps.ItemsPanel;
+        _neighbor.Background = Brushes.Transparent;
+        _neighbor.BorderThickness = new Thickness(0);
+        _neighbor.Foreground = Brushes.White;
+        _neighbor.RenderTransform = _neighborMotion;
+        ScrollViewer.SetHorizontalScrollBarVisibility(_neighbor, ScrollBarVisibility.Disabled);
+        ScrollViewer.SetVerticalScrollBarVisibility(_neighbor, ScrollBarVisibility.Disabled);
     }
 
     private static void StyleLaunchButton(Button button)
@@ -494,7 +744,11 @@ internal sealed class DockAppPicker : Window
             {
                 var name = System.IO.Path.GetFileNameWithoutExtension(path);
                 if (name.StartsWith("卸载", StringComparison.Ordinal) || name.StartsWith("Uninstall", StringComparison.OrdinalIgnoreCase)) continue;
-                yield return new ApplicationEntry(name, path);
+                var relative = Path.GetRelativePath(directory, path);
+                var category = relative.Contains(Path.DirectorySeparatorChar) ? relative.Split(Path.DirectorySeparatorChar)[0] : "其他应用";
+                var system = category.StartsWith("Windows", StringComparison.OrdinalIgnoreCase) ||
+                    category is "系统工具" or "附件" or "辅助功能" or "管理工具";
+                yield return new ApplicationEntry(name, path, system ? "Windows 系统" : category, system);
             }
         }
     }
