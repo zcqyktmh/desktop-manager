@@ -205,14 +205,9 @@ internal sealed class DockWindow : Window
         var capacity = Math.Clamp((int)((_screen.Width / dpi - 76) / Pitch) - 2, 1, MaxVisibleApps);
         foreach (var tile in _tiles) _surface.Children.Remove(tile.Button);
         _tiles.Clear();
-        var launchGrid = new UniformGrid { Rows = 3, Columns = 3, Width = _size * .52, Height = _size * .52 };
-        for (var i = 0; i < 9; i++)
-            launchGrid.Children.Add(new Border { Margin = new Thickness(1), CornerRadius = new CornerRadius(2), Background = DockGlass.Ink });
-        AddTile(launchGrid, "启动台", () => ShowApplications(false));
+        AddTile(CreateLaunchGlyph(), "启动台", () => ShowApplications(false));
         foreach (var path in paths.Take(capacity)) AddAppTile(path);
-        var gear = new TextBlock { Text = "\uE713", FontFamily = new FontFamily("Segoe MDL2 Assets"), Foreground = DockGlass.Ink,
-            FontSize = _size * .5, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        AddTile(gear, "Dock 设置与恢复", () => ShowMenu(_tiles[^1].Button, menu =>
+        AddTile(CreateSettingsGlyph(), "Dock 设置与恢复", () => ShowMenu(_tiles[^1].Button, menu =>
         {
             AddMenuItem(menu, "选择要固定的应用…", () => Dispatcher.BeginInvoke(new Action(() => ShowApplications(true))));
             foreach (var path in paths.Skip(capacity))
@@ -239,15 +234,14 @@ internal sealed class DockWindow : Window
             Text = title[..Math.Min(2, title.Length)], HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         };
-        var icon = new Image { Width = _size * .96, Height = _size * .96 };
+        var icon = new Image { Width = _size * .73, Height = _size * .73 };
         RenderOptions.SetBitmapScalingMode(icon, BitmapScalingMode.HighQuality);
         var iconContent = new Grid();
         iconContent.Children.Add(label);
         iconContent.Children.Add(icon);
         var button = AddTile(iconContent, title, () => UseApp(path));
-        var basePlate = (Border)button.Content;
         var identity = Identity(path);
-        _ = LoadIcon(path, identity, icon, label, basePlate);
+        _ = LoadIcon(path, identity, icon, label);
         var dot = new Border { Width = 5, Height = 5, CornerRadius = new CornerRadius(3), Background = DockGlass.Ink, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 1) };
         var content = new Grid();
         content.Children.Add(new ContentPresenter { Content = button.Content, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
@@ -304,14 +298,50 @@ internal sealed class DockWindow : Window
         };
     }
 
-    private static async Task LoadIcon(string path, string identity, Image icon, TextBlock label, Border basePlate)
+    private static async Task LoadIcon(string path, string identity, Image icon, TextBlock label)
     {
         var bitmap = await Task.Run(() => DockIcons.Load(path) ?? DockIcons.Load(identity));
         if (bitmap is null) return;
         icon.Source = bitmap;
         label.Visibility = Visibility.Collapsed;
-        basePlate.BorderThickness = new Thickness(0);
-        basePlate.Background = Brushes.Transparent;
+    }
+
+    private FrameworkElement CreateLaunchGlyph()
+    {
+        var grid = new UniformGrid { Rows = 3, Columns = 3, Width = _size * .73, Height = _size * .73 };
+        uint[] colors = [0xFF638CF7, 0xFF68BCD8, 0xFF71B99C, 0xFF807EE1, 0xFF6A9CCE, 0xFFE0AA63, 0xFFA57EC9, 0xFFDB839D, 0xFF6484BD];
+        foreach (var color in colors)
+            grid.Children.Add(new Border
+            {
+                Margin = new Thickness(_size * .026), CornerRadius = new CornerRadius(_size * .054),
+                Background = DockGlass.Gradient(0xACFFFFFF, color)
+            });
+        return grid;
+    }
+
+    private FrameworkElement CreateSettingsGlyph()
+    {
+        var geometry = new StreamGeometry { FillRule = FillRule.EvenOdd };
+        using (var drawing = geometry.Open())
+        {
+            const int points = 32;
+            for (var i = 0; i < points; i++)
+            {
+                var angle = -Math.PI / 2 + i * Math.Tau / points;
+                var radius = i % 4 is 0 or 3 ? 12.1 : 16;
+                var point = new Point(16 + Math.Cos(angle) * radius, 16 + Math.Sin(angle) * radius);
+                if (i == 0) drawing.BeginFigure(point, true, true);
+                else drawing.LineTo(point, true, false);
+            }
+        }
+        geometry.Freeze();
+        var gear = new CombinedGeometry(GeometryCombineMode.Exclude, geometry,
+            new EllipseGeometry(new Point(16, 16), 5.2, 5.2));
+        return new System.Windows.Shapes.Path
+        {
+            Data = gear, Width = _size * .73, Height = _size * .73, Stretch = Stretch.Uniform,
+            Fill = DockGlass.Gradient(0xFF899DB5, 0xFF394F72)
+        };
     }
 
     private bool IsPinned(string path) => _state.DockPinnedApps.Contains(path, StringComparer.OrdinalIgnoreCase);
@@ -330,7 +360,7 @@ internal sealed class DockWindow : Window
         {
             Child = content as UIElement,
             Width = _size, Height = _size, CornerRadius = new CornerRadius(_size * .24),
-            Background = DockGlass.Gradient(0xEEFFFFFF, 0xB5D0DFF4),
+            Background = DockGlass.Gradient(0xF1FFFFFF, 0xC5CBDBF2),
             BorderBrush = DockGlass.Rim, BorderThickness = new Thickness(1),
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 0, 0)
         };
