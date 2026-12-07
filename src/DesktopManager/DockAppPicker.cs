@@ -32,6 +32,7 @@ internal sealed class DockAppPicker : Window
     }
 
     private const int PageSize = 24;
+    private readonly TranslateTransform _pageMotion = new();
     private static Task<ApplicationEntry[]>? _catalog;
     private ApplicationEntry[] _entries = [];
     private readonly ListBox _apps = new();
@@ -139,15 +140,11 @@ internal sealed class DockAppPicker : Window
             controls.Children.Add(_previous);
             controls.Children.Add(_pageLabel);
             controls.Children.Add(_next);
-            _previous.Click += (_, _) => { _page--; Refresh(); };
-            _next.Click += (_, _) => { _page++; Refresh(); };
+            _previous.Click += (_, _) => TurnPage(-1);
+            _next.Click += (_, _) => TurnPage(1);
             PreviewMouseWheel += (_, e) =>
             {
-                var button = e.Delta < 0 ? _next : _previous;
-                if (!button.IsEnabled) return;
-                _page += e.Delta < 0 ? 1 : -1;
-                Refresh();
-                e.Handled = true;
+                if (e.Delta != 0) e.Handled = TurnPage(e.Delta < 0 ? 1 : -1);
             };
         }
         DockPanel.SetDock(controls, Dock.Bottom);
@@ -163,10 +160,13 @@ internal sealed class DockAppPicker : Window
         if (!pin)
         {
             _apps.PreviewTouchDown += OnTouchDown;
+            _apps.PreviewTouchMove += OnTouchMove;
             _apps.PreviewTouchUp += OnTouchUp;
             _apps.LostTouchCapture += (_, e) =>
             {
-                if (e.TouchDevice == _touch) _touch = null;
+                if (e.TouchDevice != _touch) return;
+                _touch = null;
+                SettlePage(_pageMotion.X);
             };
         }
         _apps.SelectionChanged += (_, _) => confirm.IsEnabled = _apps.SelectedItem is not null;
@@ -197,10 +197,17 @@ internal sealed class DockAppPicker : Window
         else
         {
             var backdrop = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
-            backdrop.GradientStops.Add(new GradientStop(Color.FromArgb(215, 28, 68, 87), 0));
-            backdrop.GradientStops.Add(new GradientStop(Color.FromArgb(194, 54, 63, 102), .52));
-            backdrop.GradientStops.Add(new GradientStop(Color.FromArgb(218, 59, 41, 77), 1));
-            var fullscreen = new Grid { Background = backdrop };
+            backdrop.GradientStops.Add(new GradientStop(Color.FromArgb(242, 18, 35, 52), 0));
+            backdrop.GradientStops.Add(new GradientStop(Color.FromArgb(231, 31, 41, 67), .56));
+            backdrop.GradientStops.Add(new GradientStop(Color.FromArgb(243, 48, 34, 65), 1));
+            var fullscreen = new Grid { Background = backdrop, ClipToBounds = true };
+            var glow = new RadialGradientBrush
+            {
+                Center = new Point(.32, .16), GradientOrigin = new Point(.32, .16), RadiusX = .75, RadiusY = .84
+            };
+            glow.GradientStops.Add(new GradientStop(Color.FromArgb(97, 112, 174, 206), 0));
+            glow.GradientStops.Add(new GradientStop(Colors.Transparent, 1));
+            fullscreen.Children.Add(new Border { Background = glow, IsHitTestVisible = false });
             var gridBounds = new Border
             {
                 Child = layout, MaxWidth = 1440, MaxHeight = 920, Margin = new Thickness(12),
@@ -243,8 +250,18 @@ internal sealed class DockAppPicker : Window
         e.Handled = true;
         if (_touch is not null || !_apps.CaptureTouch(e.TouchDevice)) return;
         _touch = e.TouchDevice;
-        _touchStart = e.GetTouchPoint(_apps).Position;
-        _touchTile = TileAt(_touchStart);
+        _touchStart = e.GetTouchPoint(this).Position;
+        _touchTile = TileAt(e.GetTouchPoint(_apps).Position);
+    }
+
+    private void OnTouchMove(object? sender, TouchEventArgs e)
+    {
+        if (e.TouchDevice != _touch) return;
+        e.Handled = true;
+        var travel = e.GetTouchPoint(this).Position - _touchStart;
+        if (Math.Abs(travel.X) < 14 || Math.Abs(travel.X) <= Math.Abs(travel.Y) * 1.3) return;
+        _pageMotion.BeginAnimation(TranslateTransform.XProperty, null);
+        _pageMotion.X = Math.Clamp(travel.X * .28, -120, 120);
     }
 
     private void OnTouchUp(object? sender, TouchEventArgs e)
@@ -252,23 +269,39 @@ internal sealed class DockAppPicker : Window
         e.Handled = true;
         if (e.TouchDevice != _touch) return;
         var point = e.GetTouchPoint(_apps).Position;
-        var travel = point - _touchStart;
+        var travel = e.GetTouchPoint(this).Position - _touchStart;
         _touch = null;
         _apps.ReleaseTouchCapture(e.TouchDevice);
         if (Math.Abs(travel.X) >= 48 && Math.Abs(travel.X) > Math.Abs(travel.Y) * 1.3)
         {
-            var next = travel.X < 0;
-            if ((next ? _next : _previous).IsEnabled)
-            {
-                _page += next ? 1 : -1;
-                Refresh();
-            }
+            if (!TurnPage(travel.X < 0 ? 1 : -1)) SettlePage(_pageMotion.X);
         }
         else if (travel.Length <= 14 && _touchTile is not null && ReferenceEquals(_touchTile, TileAt(point)))
         {
             _apps.SelectedItem = _touchTile;
             Confirm();
         }
+        else SettlePage(_pageMotion.X);
+    }
+
+    private bool TurnPage(int direction)
+    {
+        if (!(direction > 0 ? _next : _previous).IsEnabled) return false;
+        _page += direction;
+        Refresh();
+        SettlePage(direction * Math.Clamp(_apps.ActualWidth * .12, 60, 150));
+        return true;
+    }
+
+    private void SettlePage(double offset)
+    {
+        _pageMotion.X = 0;
+        _pageMotion.BeginAnimation(TranslateTransform.XProperty,
+            new DoubleAnimation(offset, 0, TimeSpan.FromMilliseconds(220))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+                FillBehavior = FillBehavior.Stop
+            });
     }
 
     private LaunchTile? TileAt(Point point) =>
@@ -311,8 +344,9 @@ internal sealed class DockAppPicker : Window
             _previous.IsEnabled = _page > 0;
             _next.IsEnabled = _page + 1 < pages;
             var tiles = filtered.Skip(_page * PageSize).Take(PageSize).Select(app => new LaunchTile(app)).ToArray();
+            foreach (var tile in tiles) tile.SetIcon(Services.DockIcons.Cached(tile.Path));
             _apps.ItemsSource = tiles;
-            _ = LoadIcons(tiles, ++_generation);
+            _ = LoadIcons(tiles.Where(tile => tile.Icon is null).ToArray(), ++_generation);
         }
         _apps.SelectedIndex = _apps.Items.Count > 0 ? 0 : -1;
     }
@@ -350,6 +384,7 @@ internal sealed class DockAppPicker : Window
         grid.SetValue(UniformGrid.RowsProperty, 4);
         _apps.ItemsPanel = new ItemsPanelTemplate(grid);
         _apps.Background = Brushes.Transparent;
+        _apps.RenderTransform = _pageMotion;
         _apps.Foreground = Brushes.White;
         _apps.BorderThickness = new Thickness(0);
         ScrollViewer.SetHorizontalScrollBarVisibility(_apps, ScrollBarVisibility.Disabled);

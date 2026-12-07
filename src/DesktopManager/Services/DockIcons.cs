@@ -14,6 +14,9 @@ internal static class DockIcons
     public static ImageSource? Load(string path) =>
         Cache.GetOrAdd(path, static key => new Lazy<ImageSource?>(() => Read(key))).Value;
 
+    public static ImageSource? Cached(string path) =>
+        Cache.TryGetValue(path, out var value) && value.IsValueCreated ? value.Value : null;
+
     private static ImageSource? Read(string path)
     {
         var id = typeof(IShellItemImageFactory).GUID;
