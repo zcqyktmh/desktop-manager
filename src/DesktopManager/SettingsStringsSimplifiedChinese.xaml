@@ -64,4 +64,6 @@
     <sys:String x:Key="SettingsDone">完成</sys:String>
     <sys:String x:Key="SettingsLanguage">界面语言</sys:String>
     <sys:String x:Key="SettingsReopenSettingsToApplyTheLanguage">重新打开设置后生效</sys:String>
+    <sys:String x:Key="SettingsIndependentDock">独立 Dock</sys:String>
+    <sys:String x:Key="SettingsIndependentDockDescription">隐藏 Windows 任务栏，鼠标移到屏幕底边时显示 Dock。</sys:String>
 </ResourceDictionary>

@@ -15,6 +15,15 @@ public partial class App : WpfApplication
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        if (e.Args is ["--dock-taskbar-guard", var id, var token] && int.TryParse(id, out var parent))
+        {
+            var result = 0;
+            try { Services.DockTaskbarGuard.Run(parent, token); }
+            catch (Exception) { result = 1; }
+            Shutdown(result);
+            return;
+        }
+
         DesktopManager.Services.DesktopItemDiscovery.WriteStartupStage($"OnStartup: args=[{string.Join(" ", e.Args)}]");
         _instanceMutex = new Mutex(initiallyOwned: true, "Local\\DesktopManagerApp", out var createdNew);
         if (!createdNew)

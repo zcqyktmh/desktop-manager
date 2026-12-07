@@ -284,6 +284,16 @@
                                 </Grid>
                             </StackPanel>
                         </Border>
+                        <Border Background="{DynamicResource SurfaceBackground}" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1" CornerRadius="12" Padding="16,10" Margin="0,10,0,0">
+                            <Grid MinHeight="45">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="48"/></Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="{DynamicResource SettingsIndependentDock}" FontSize="14" FontWeight="SemiBold"/>
+                                    <TextBlock Text="{DynamicResource SettingsIndependentDockDescription}" FontSize="12" Foreground="{DynamicResource SecondaryText}" TextWrapping="Wrap"/>
+                                </StackPanel>
+                                <CheckBox x:Name="DockCheck" Grid.Column="1" Style="{StaticResource MacSwitch}" VerticalAlignment="Center" AutomationProperties.Name="{DynamicResource SettingsIndependentDock}"/>
+                            </Grid>
+                        </Border>
                         <TextBlock Text="{DynamicResource SettingsDataBackup}" FontWeight="SemiBold" FontSize="15" Margin="2,10,0,8"/>
                         <Border Background="{DynamicResource SurfaceBackground}" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1" CornerRadius="12" Padding="16,10">
                             <Grid MinHeight="45"><Grid.ColumnDefinitions><ColumnDefinition Width="38"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>

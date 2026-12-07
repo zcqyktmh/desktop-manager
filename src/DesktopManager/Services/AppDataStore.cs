@@ -141,6 +141,8 @@ public sealed class AppDataStore
             if (!bookmarkGroups.Contains(bookmark.Group)) bookmark.Group = "未分组";
         state.DesktopAssignments = new Dictionary<string, string>(state.DesktopAssignments ?? [], StringComparer.OrdinalIgnoreCase);
         state.HiddenTaskbarItems ??= [];
+        state.DockPinnedApps = (state.DockPinnedApps ?? []).Where(path => !string.IsNullOrWhiteSpace(path))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         state.GroupLayouts = new Dictionary<string, DesktopGroupLayout>(state.GroupLayouts ?? [], StringComparer.OrdinalIgnoreCase);
         state.GroupDisplayModes = new Dictionary<string, string>(state.GroupDisplayModes ?? [], StringComparer.OrdinalIgnoreCase);
         state.AutoWallpaperIntervalMinutes = Math.Clamp(state.AutoWallpaperIntervalMinutes, 15, 1440);

@@ -15,6 +15,8 @@ public sealed class AppState
     public double LayoutCanvasHeight { get; set; }
     public DesktopGroupLayout BookmarkCardLayout { get; set; } = new() { Left = 365, Width = 350, Height = 240 };
     public string Theme { get; set; } = "System";
+    public bool DockEnabled { get; set; }
+    public List<string> DockPinnedApps { get; set; } = [];
     public string SettingsLanguage { get; set; } = "System";
     public string WallpaperPath { get; set; } = "";
     public string WallpaperTitle { get; set; } = "";

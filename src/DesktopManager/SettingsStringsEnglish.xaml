@@ -64,4 +64,6 @@
     <sys:String x:Key="SettingsDone">Done</sys:String>
     <sys:String x:Key="SettingsLanguage">Language</sys:String>
     <sys:String x:Key="SettingsReopenSettingsToApplyTheLanguage">Reopen Settings to apply the language</sys:String>
+    <sys:String x:Key="SettingsIndependentDock">Independent Dock</sys:String>
+    <sys:String x:Key="SettingsIndependentDockDescription">Hide the Windows taskbar and move the pointer to the bottom edge to reveal the Dock.</sys:String>
 </ResourceDictionary>

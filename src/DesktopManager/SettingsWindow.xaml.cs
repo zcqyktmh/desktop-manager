@@ -22,7 +22,7 @@ public partial class SettingsWindow : Window
 
     private sealed record Choice(string Value, string Label);
 
-    public SettingsWindow(AppState state, StartupService startup, AppDataStore store, Action save, Action exit, Action<string?> wallpaperChanged, Action opacityChanged)
+    public SettingsWindow(AppState state, StartupService startup, AppDataStore store, Action save, Action exit, Action<string?> wallpaperChanged, Action opacityChanged, Func<bool, bool>? setDockEnabled = null)
     {
         InitializeComponent();
         _state = state; _startup = startup; _store = store; _save = save; _exit = exit; _wallpaperChanged = wallpaperChanged; _opacityChanged = opacityChanged;
@@ -43,6 +43,9 @@ public partial class SettingsWindow : Window
         SetChoices(ThemePicker, state.Theme is "Light" or "Dark" ? state.Theme : "System",
             new("System", Translate("跟随 Windows", "Follow Windows")),
             new("Light", Translate("浅色", "Light")), new("Dark", Translate("深色", "Dark")));
+        DockCheck.IsChecked = state.DockEnabled;
+        DockCheck.IsEnabled = setDockEnabled is not null;
+        DockCheck.Click += (_, _) => DockCheck.IsChecked = setDockEnabled?.Invoke(DockCheck.IsChecked == true) ?? false;
         StartupCheck.IsChecked = state.StartWithWindows;
         TrayCheck.IsChecked = state.CloseToTray;
         SystemInfoCardCheck.IsChecked = state.SystemInfoCardEnabled;

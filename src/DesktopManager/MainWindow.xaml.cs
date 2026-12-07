@@ -41,6 +41,8 @@ public partial class MainWindow : Window
     private readonly Forms.NotifyIcon _trayIcon;
     private System.Drawing.Icon? _applicationIcon;
     private bool _trayDisposed;
+    private DockWindow? _dock;
+    private DockTaskbarGuard? _dockGuard;
     private bool _allowExit;
     private bool _wallpaperRotationRunning;
     private System.Windows.Threading.DispatcherTimer? _wallpaperRotationTimer;
@@ -136,6 +138,7 @@ public partial class MainWindow : Window
         _desktopClockTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _desktopClockTimer.Tick += (_, _) => UpdateDesktopClock();
         _desktopClockTimer.Start();
+        if (_state.DockEnabled) Loaded += (_, _) => SetDockEnabled(true);
     }
 
     private ContextMenu CreateDesktopMenu()
@@ -1753,7 +1756,7 @@ public partial class MainWindow : Window
 
     private void ShowSettings()
     {
-        var window = new SettingsWindow(_state, _startup, _store, SaveState, ExitApplication, path => RootSurface.Background = CreateDesktopWallpaperBrush(path), UpdateCardOpacity) { Owner = this, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        var window = new SettingsWindow(_state, _startup, _store, SaveState, ExitApplication, path => RootSurface.Background = CreateDesktopWallpaperBrush(path), UpdateCardOpacity, SetDockEnabled) { Owner = this, WindowStartupLocation = WindowStartupLocation.CenterOwner };
         window.ShowDialog();
         ThemeService.Apply(_state.Theme);
         RootSurface.Background = CreateDesktopWallpaperBrush(_state.WallpaperPath);
@@ -2983,8 +2986,66 @@ public partial class MainWindow : Window
         Application.Current.Shutdown();
     }
 
+    private bool SetDockEnabled(bool enabled)
+    {
+        if (!enabled)
+        {
+            StopDock();
+        }
+        else if (_dock is null)
+        {
+            try
+            {
+                _dock = new DockWindow(_state, SaveState, ShowSettings, () => SetDockEnabled(false));
+                _dock.Closed += OnDockClosed;
+                _dockGuard = new DockTaskbarGuard();
+                _dockGuard.Exited += OnDockGuardExited;
+            }
+            catch (Exception ex)
+            {
+                StopDock();
+                MessageBox.Show($"无法启用独立 Dock：{ex.Message}", "桌面管家", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
+        _state.DockEnabled = _dock is not null;
+        SaveState();
+        return _state.DockEnabled;
+    }
+
+    private void OnDockGuardExited(object? sender, EventArgs e)
+    {
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (_dockGuard is { Running: false }) SetDockEnabled(false);
+        }));
+    }
+
+    private void StopDock()
+    {
+        if (_dockGuard is not null)
+        {
+            _dockGuard.Exited -= OnDockGuardExited;
+            _dockGuard.Dispose();
+            _dockGuard = null;
+        }
+        var dock = _dock;
+        _dock = null;
+        if (dock is null) return;
+        dock.Closed -= OnDockClosed;
+        dock.Close();
+    }
+
+    private void OnDockClosed(object? sender, EventArgs e)
+    {
+        if (!ReferenceEquals(sender, _dock)) return;
+        _dock = null;
+        SetDockEnabled(false);
+    }
+
     public void ShutdownDesktopLayer()
     {
+        StopDock();
         _shellHost.RefreshWorkArea();
         _systemInfoTimer?.Stop();
         _weatherTimer?.Stop();
