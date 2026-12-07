@@ -20,6 +20,7 @@ internal sealed class DockPreviewWindow : Window
     {
         Owner = owner;
         Title = "窗口预览";
+        FontFamily = DockGlass.Typeface;
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
         ShowInTaskbar = false;

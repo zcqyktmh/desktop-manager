@@ -7,6 +7,7 @@ namespace DesktopManager;
 
 internal static class DockGlass
 {
+    public static readonly FontFamily Typeface = new("SF Pro Text, SF Pro Display, Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI");
     public static readonly Brush Rim = Solid(0x91FFFFFF);
     public static readonly Brush Ink = Solid(0xFF17263D);
     public static readonly Brush Frost = Gradient(0xEDFDFEFF, 0xBDD9E4F5);
@@ -54,6 +55,7 @@ internal static class DockGlass
 
     public static void StyleMenu(ContextMenu menu)
     {
+        menu.FontFamily = Typeface;
         menu.HasDropShadow = true;
         var glass = new FrameworkElementFactory(typeof(Border));
         glass.SetValue(Border.CornerRadiusProperty, new CornerRadius(17));

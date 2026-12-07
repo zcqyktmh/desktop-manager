@@ -49,7 +49,11 @@ internal sealed class DockWindow : Window
     private Point? _dragOrigin;
     private string? _dragPath;
 
-    private sealed record Tile(Button Button, ScaleTransform Scale, TranslateTransform Position);
+    private sealed record Tile(Button Button, ScaleTransform Scale, TranslateTransform Position)
+    {
+        public double ScaleVelocity;
+        public double PositionVelocity;
+    }
 
     public DockWindow(AppState state, Action save, Action openSettings, Action disable)
     {
@@ -58,6 +62,7 @@ internal sealed class DockWindow : Window
         _save = save;
         _disable = disable;
         Title = "Desktop Manager Dock";
+        FontFamily = DockGlass.Typeface;
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
         AllowsTransparency = true;
@@ -88,6 +93,11 @@ internal sealed class DockWindow : Window
 
     private void CheckEdge(object? sender, EventArgs e)
     {
+        if (_panel is DockAppPicker { IsLaunchpad: true })
+        {
+            _targetVisible = false;
+            return;
+        }
         var cursor = Forms.Cursor.Position;
         var screen = Forms.Screen.FromPoint(cursor).Bounds;
         var onEdge = cursor.Y >= screen.Bottom - 2 && cursor.Y < screen.Bottom;
@@ -389,13 +399,25 @@ internal sealed class DockWindow : Window
     {
         _panel?.Close();
         var entries = _windows.Select(window => new DockAppPicker.ApplicationEntry(Path.GetFileNameWithoutExtension(window.Path), window.Path));
-        var picker = new DockAppPicker(pin, entries, DockIcons.Load) { Owner = this };
+        var picker = new DockAppPicker(pin, entries, DockIcons.Load, _screen);
         _panel = picker;
+        if (!pin)
+        {
+            picker.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_panel, picker)) _panel = null;
+                if (!_closed && picker.SelectedPath is string path)
+                    Dispatcher.BeginInvoke(new Action(() => Launch(path)));
+            };
+            picker.Show();
+            picker.Activate();
+            return;
+        }
+        picker.Owner = this;
         try
         {
             if (picker.ShowDialog() != true || picker.SelectedPath is not string path) return;
-            if (pin) ChangePin(path, true);
-            else Launch(path);
+            ChangePin(path, true);
         }
         finally { if (ReferenceEquals(_panel, picker)) _panel = null; }
     }
@@ -448,7 +470,6 @@ internal sealed class DockWindow : Window
         var now = _clock.Elapsed;
         var dt = Math.Clamp((now - _lastFrame).TotalSeconds, 0, .05);
         _lastFrame = now;
-        var blend = 1 - Math.Exp(-dt * 15);
         _reveal += ((_targetVisible ? 1 : 0) - _reveal) * (1 - Math.Exp(-dt * 23));
         if (!_targetVisible && _reveal < .012)
         {
@@ -460,20 +481,31 @@ internal sealed class DockWindow : Window
 
         Opacity = _reveal;
         var cursor = Mouse.GetPosition(_surface);
-        var hover = !_menuOpen && cursor.X >= 24 && cursor.X <= Width - 24 && cursor.Y >= 28 && cursor.Y <= Height;
+        var hover = _targetVisible && !_menuOpen && cursor.X >= 24 && cursor.X <= Width - 24 && cursor.Y >= 28 && cursor.Y <= Height;
         var slide = (1 - _reveal) * 28;
         _platePosition.Y = slide;
+        const double response = 25;
+        var damping = Math.Exp(-response * dt);
         for (var i = 0; i < _tiles.Count; i++)
         {
             var tile = _tiles[i];
             var distance = (38 + Pitch * i + TileSize / 2 - cursor.X) / Pitch;
             var influence = hover ? Math.Exp(-distance * distance / 1.55) : 0;
-            var scale = tile.Scale.ScaleX + (1 + .48 * influence - tile.Scale.ScaleX) * blend;
+            var scale = Follow(tile.Scale.ScaleX, 1 + .52 * influence, ref tile.ScaleVelocity, dt, response, damping);
             tile.Scale.ScaleX = tile.Scale.ScaleY = scale;
-            var spread = hover ? 19 * Math.Tanh(distance * 1.4) : 0;
-            tile.Position.X += (spread - tile.Position.X) * blend;
+            var spread = hover ? Pitch * .39 * Math.Tanh(distance * 1.05) : 0;
+            tile.Position.X = Follow(tile.Position.X, spread, ref tile.PositionVelocity, dt, response, damping);
             tile.Position.Y = slide;
         }
+    }
+
+    private static double Follow(double current, double target, ref double velocity, double dt, double response, double damping)
+    {
+        // Critically damped spring. Preserve velocity as the pointer crosses from one tile to the next.
+        var displacement = current - target;
+        var slope = velocity + response * displacement;
+        velocity = (velocity - response * slope * dt) * damping;
+        return target + (displacement + slope * dt) * damping;
     }
 
     private void UpdateRunningIndicators()
@@ -487,6 +519,7 @@ internal sealed class DockWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _closed = true;
+        _panel?.Close();
         _edgeTimer.Stop();
         CompositionTarget.Rendering -= Animate;
         base.OnClosed(e);

@@ -44,18 +44,21 @@ internal sealed class DockAppPicker : Window
     private int _page, _generation;
     private bool _closed;
     public string? SelectedPath { get; private set; }
+    public bool IsLaunchpad => !_pin;
 
-    public DockAppPicker(bool pin, IEnumerable<ApplicationEntry> running, Func<string, ImageSource?> readIcon)
+    public DockAppPicker(bool pin, IEnumerable<ApplicationEntry> running, Func<string, ImageSource?> readIcon,
+        System.Drawing.Rectangle monitor)
     {
         _pin = pin;
         _readIcon = readIcon;
         Title = pin ? "选择要固定的应用" : "启动台";
+        FontFamily = DockGlass.Typeface;
         Width = pin ? 630 : 710;
         Height = pin ? 510 : 565;
         MinWidth = 420;
         MinHeight = 330;
         ShowInTaskbar = false;
-        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        WindowStartupLocation = pin ? WindowStartupLocation.CenterOwner : WindowStartupLocation.Manual;
         SetResourceReference(BackgroundProperty, "AppBackground");
         SetResourceReference(ForegroundProperty, "PrimaryText");
 
@@ -171,10 +174,33 @@ internal sealed class DockAppPicker : Window
         layout.Children.Add(_apps);
         var surface = new Border
         {
-            Child = layout, CornerRadius = new CornerRadius(32), Background = DockGlass.Panel,
+            CornerRadius = new CornerRadius(32), Background = DockGlass.Panel,
             BorderBrush = DockGlass.Rim, BorderThickness = new Thickness(1)
         };
-        Content = surface;
+        if (pin)
+        {
+            surface.Child = layout;
+            Content = surface;
+        }
+        else
+        {
+            var fullscreen = new Grid { Background = DockGlass.Panel };
+            var gridBounds = new Border
+            {
+                Child = layout, MaxWidth = 1060, MaxHeight = 720, Margin = new Thickness(20),
+                HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch
+            };
+            fullscreen.Children.Add(gridBounds);
+            fullscreen.MouseLeftButtonUp += (_, e) =>
+            {
+                if (ReferenceEquals(e.OriginalSource, fullscreen)) Close();
+            };
+            Content = fullscreen;
+            SourceInitialized += (_, _) => FillMonitor(monitor);
+            Loaded += (_, _) => FillMonitor(monitor);
+            Deactivated += (_, _) => { if (!_closed) Close(); };
+            surface = gridBounds;
+        }
         PreviewKeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape) Close();
@@ -184,9 +210,22 @@ internal sealed class DockAppPicker : Window
         Loaded += (_, _) =>
         {
             _search.Focus();
-            surface.BeginAnimation(OpacityProperty, new DoubleAnimation(.45, 1, TimeSpan.FromMilliseconds(150)));
+            surface.RenderTransformOrigin = new Point(.5, .5);
+            var scale = new ScaleTransform(1, 1);
+            surface.RenderTransform = scale;
+            var timing = new CubicEase { EasingMode = EasingMode.EaseOut };
+            surface.BeginAnimation(OpacityProperty, new DoubleAnimation(.3, 1, TimeSpan.FromMilliseconds(165)) { EasingFunction = timing });
+            var zoom = new DoubleAnimation(.96, 1, TimeSpan.FromMilliseconds(210)) { EasingFunction = timing };
+            scale.BeginAnimation(ScaleTransform.ScaleXProperty, zoom);
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty, zoom);
             _ = LoadCatalog(runningSnapshot);
         };
+    }
+
+    private void FillMonitor(System.Drawing.Rectangle bounds)
+    {
+        var window = new WindowInteropHelper(this).Handle;
+        SetWindowPos(window, 0, bounds.Left, bounds.Top, bounds.Width, bounds.Height, 0x14);
     }
 
     internal static void WarmCatalog() => _catalog ??= Task.Run(() => KnownApplications().ToArray());
@@ -247,7 +286,8 @@ internal sealed class DockAppPicker : Window
     {
         SelectedPath = _apps.SelectedItem switch { ApplicationEntry app => app.Path, LaunchTile tile => tile.Path, _ => null };
         if (SelectedPath is null) return;
-        DialogResult = true;
+        if (_pin) DialogResult = true;
+        else Close();
     }
 
     private void ConfigureLaunchGrid()
@@ -264,9 +304,9 @@ internal sealed class DockAppPicker : Window
         var tile = new FrameworkElementFactory(typeof(StackPanel));
         tile.SetValue(MarginProperty, new Thickness(0, 7, 0, 7));
         var basePlate = new FrameworkElementFactory(typeof(Border));
-        basePlate.SetValue(WidthProperty, 57.0);
-        basePlate.SetValue(HeightProperty, 57.0);
-        basePlate.SetValue(Border.CornerRadiusProperty, new CornerRadius(14));
+        basePlate.SetValue(WidthProperty, 72.0);
+        basePlate.SetValue(HeightProperty, 72.0);
+        basePlate.SetValue(Border.CornerRadiusProperty, new CornerRadius(17));
         var overlay = new FrameworkElementFactory(typeof(Grid));
         var initial = new FrameworkElementFactory(typeof(TextBlock));
         initial.SetBinding(TextBlock.TextProperty, new Binding(nameof(LaunchTile.Initial)));
@@ -289,6 +329,7 @@ internal sealed class DockAppPicker : Window
         tile.AppendChild(basePlate);
         var label = new FrameworkElementFactory(typeof(TextBlock));
         label.SetValue(TextBlock.TextAlignmentProperty, TextAlignment.Center);
+        label.SetValue(TextBlock.FontSizeProperty, 14.0);
         label.SetValue(TextBlock.ForegroundProperty, Brushes.White);
         label.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
         label.SetValue(MarginProperty, new Thickness(2, 6, 2, 0));
@@ -313,7 +354,10 @@ internal sealed class DockAppPicker : Window
         surface.SetValue(Border.BackgroundProperty, Brushes.Transparent);
         surface.SetValue(MarginProperty, new Thickness(3));
         var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
+        presenter.Name = "LaunchIconContent";
         presenter.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
+        presenter.SetValue(RenderTransformOriginProperty, new Point(.5, .5));
+        presenter.SetValue(RenderTransformProperty, new ScaleTransform(1, 1));
         surface.AppendChild(presenter);
         var template = new ControlTemplate(typeof(ListBoxItem)) { VisualTree = surface };
         var hover = new Trigger { Property = IsMouseOverProperty, Value = true };
@@ -322,8 +366,33 @@ internal sealed class DockAppPicker : Window
         var focused = new Trigger { Property = IsKeyboardFocusWithinProperty, Value = true };
         focused.Setters.Add(new Setter(Border.BackgroundProperty, new SolidColorBrush(Color.FromArgb(60, 180, 214, 255)), "TileSurface"));
         template.Triggers.Add(focused);
+        template.Triggers.Add(TileMotion(MouseEnterEvent, 1.075, 150));
+        template.Triggers.Add(TileMotion(MouseLeaveEvent, 1, 180));
         style.Setters.Add(new Setter(TemplateProperty, template));
         return style;
+    }
+
+    private static EventTrigger TileMotion(RoutedEvent action, double size, int duration)
+    {
+        var storyboard = new Storyboard();
+        var paths = new[]
+        {
+            new PropertyPath("(UIElement.RenderTransform).(ScaleTransform.ScaleX)"),
+            new PropertyPath("(UIElement.RenderTransform).(ScaleTransform.ScaleY)")
+        };
+        foreach (var path in paths)
+        {
+            var animation = new DoubleAnimation(size, TimeSpan.FromMilliseconds(duration))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            };
+            Storyboard.SetTargetName(animation, "LaunchIconContent");
+            Storyboard.SetTargetProperty(animation, path);
+            storyboard.Children.Add(animation);
+        }
+        var trigger = new EventTrigger(action);
+        trigger.Actions.Add(new BeginStoryboard { Storyboard = storyboard });
+        return trigger;
     }
 
     private static IEnumerable<ApplicationEntry> KnownApplications()
@@ -364,4 +433,7 @@ internal sealed class DockAppPicker : Window
             if (shell is not null && Marshal.IsComObject(shell)) Marshal.ReleaseComObject(shell);
         }
     }
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(nint window, nint insertAfter, int x, int y, int width, int height, uint flags);
 }
