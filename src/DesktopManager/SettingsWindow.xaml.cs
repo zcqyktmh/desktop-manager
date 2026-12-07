@@ -46,6 +46,22 @@ public partial class SettingsWindow : Window
         DockCheck.IsChecked = state.DockEnabled;
         DockCheck.IsEnabled = setDockEnabled is not null;
         DockCheck.Click += (_, _) => DockCheck.IsChecked = setDockEnabled?.Invoke(DockCheck.IsChecked == true) ?? false;
+        DockAlwaysVisibleCheck.IsChecked = state.DockAlwaysVisible;
+        DockAlwaysVisibleCheck.Click += (_, _) =>
+        {
+            _state.DockAlwaysVisible = DockAlwaysVisibleCheck.IsChecked == true;
+            _save();
+        };
+        DockSizeSlider.Value = Math.Clamp(state.DockSize, 32, 72);
+        DockSizeValue.Text = $"{(int)DockSizeSlider.Value} px";
+        DockSizeSlider.ValueChanged += (_, _) =>
+        {
+            _state.DockSize = (int)DockSizeSlider.Value;
+            DockSizeValue.Text = $"{_state.DockSize} px";
+        };
+        DockSizeSlider.PreviewMouseLeftButtonUp += (_, _) => _save();
+        DockSizeSlider.PreviewKeyUp += (_, _) => _save();
+        DockSizeSlider.LostKeyboardFocus += (_, _) => _save();
         StartupCheck.IsChecked = state.StartWithWindows;
         TrayCheck.IsChecked = state.CloseToTray;
         SystemInfoCardCheck.IsChecked = state.SystemInfoCardEnabled;

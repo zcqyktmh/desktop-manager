@@ -10,15 +10,14 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using DesktopManager.Models;
 using DesktopManager.Services;
-using Microsoft.Win32;
 using Forms = System.Windows.Forms;
 
 namespace DesktopManager;
 
 internal sealed class DockWindow : Window
 {
-    private const double Pitch = 55;
-    private const double IconSize = 38;
+    private double Pitch => _size + 12;
+    private double TileSize => _size + 11;
     private const int MaxVisibleApps = 14;
     private readonly AppState _state;
     private readonly Action _save;
@@ -30,6 +29,7 @@ internal sealed class DockWindow : Window
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly List<Tile> _tiles = [];
     private readonly Dictionary<string, ImageSource?> _icons = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _identities = new(StringComparer.OrdinalIgnoreCase);
     private List<DockWindows.AppWindow> _windows = [];
     private System.Drawing.Rectangle _screen;
     private TimeSpan _leaveDeadline;
@@ -39,6 +39,8 @@ internal sealed class DockWindow : Window
     private bool _menuOpen;
     private bool _refreshing;
     private bool _closed;
+    private int _size;
+    private Window? _panel;
     private double _reveal;
     private Point? _dragOrigin;
     private string? _dragPath;
@@ -48,6 +50,7 @@ internal sealed class DockWindow : Window
     public DockWindow(AppState state, Action save, Action openSettings, Action disable)
     {
         _state = state;
+        _size = Math.Clamp(state.DockSize, 32, 72);
         _save = save;
         _disable = disable;
         Title = "Desktop Manager Dock";
@@ -65,8 +68,8 @@ internal sealed class DockWindow : Window
         Content = _surface;
         _plate.Height = 61;
         _plate.CornerRadius = new CornerRadius(21);
-        _plate.Background = new SolidColorBrush(Color.FromArgb(235, 31, 39, 52));
-        _plate.BorderBrush = new SolidColorBrush(Color.FromArgb(155, 180, 204, 233));
+        _plate.Background = new LinearGradientBrush(Color.FromArgb(232, 63, 74, 91), Color.FromArgb(239, 28, 36, 49), 90);
+        _plate.BorderBrush = new SolidColorBrush(Color.FromArgb(145, 205, 219, 239));
         _plate.BorderThickness = new Thickness(1);
         _plate.IsHitTestVisible = false;
         _plate.RenderTransform = _platePosition;
@@ -84,7 +87,15 @@ internal sealed class DockWindow : Window
         var cursor = Forms.Cursor.Position;
         var screen = Forms.Screen.FromPoint(cursor).Bounds;
         var onEdge = cursor.Y >= screen.Bottom - 2 && cursor.Y < screen.Bottom;
-        if (onEdge && !_menuOpen && (!IsVisible || screen != _screen) && !DockWindows.CoversScreen(screen))
+        var interacting = _menuOpen || _panel is not null;
+        var requestedSize = Math.Clamp(_state.DockSize, 32, 72);
+        if (requestedSize != _size && !interacting)
+        {
+            _size = requestedSize;
+            if (IsVisible) Rebuild();
+        }
+        if ((onEdge || (_state.DockAlwaysVisible && !IsVisible)) && !interacting &&
+            (!IsVisible || screen != _screen) && !DockWindows.CoversScreen(screen))
         {
             _screen = screen;
             Rebuild();
@@ -98,9 +109,9 @@ internal sealed class DockWindow : Window
         if (!IsVisible) return;
         var local = PointFromScreen(new Point(cursor.X, cursor.Y));
         var inside = local.X >= 0 && local.X < ActualWidth && local.Y >= 0 && local.Y <= ActualHeight + 3;
-        if ((onEdge && screen == _screen) || inside || _menuOpen)
+        if ((onEdge && screen == _screen) || inside || interacting)
             _leaveDeadline = _clock.Elapsed + TimeSpan.FromMilliseconds(310);
-        _targetVisible = _clock.Elapsed < _leaveDeadline && (_menuOpen || !DockWindows.CoversScreen(_screen));
+        _targetVisible = interacting || ((_state.DockAlwaysVisible || _clock.Elapsed < _leaveDeadline) && !DockWindows.CoversScreen(_screen));
         if (!_refreshing && _clock.Elapsed - _lastRefresh > TimeSpan.FromMilliseconds(450))
             _ = RefreshWindows();
     }
@@ -111,7 +122,7 @@ internal sealed class DockWindow : Window
         try
         {
             var result = await Task.Run(DockWindows.List);
-            if (_closed || _menuOpen || result.SequenceEqual(_windows)) return;
+            if (_closed || _menuOpen || _panel is not null || result.SequenceEqual(_windows)) return;
             var previous = AppPaths();
             _windows = result;
             if (IsVisible && !previous.SequenceEqual(AppPaths(), StringComparer.OrdinalIgnoreCase)) Rebuild();
@@ -126,28 +137,38 @@ internal sealed class DockWindow : Window
 
     private string[] AppPaths() => (_state.DockPinnedApps ?? [])
         .Concat(_windows.Select(window => window.Path).Order(StringComparer.OrdinalIgnoreCase))
-        .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        .DistinctBy(Identity, StringComparer.OrdinalIgnoreCase).ToArray();
+
+    private string Identity(string path)
+    {
+        if (!_identities.TryGetValue(path, out var identity))
+            _identities[path] = identity = DockAppPicker.ApplicationIdentity(path);
+        return identity;
+    }
 
     private void Rebuild()
     {
         var paths = AppPaths();
         var dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
-        var capacity = Math.Clamp((int)((_screen.Width / dpi - 160) / Pitch), 1, MaxVisibleApps);
+        var capacity = Math.Clamp((int)((_screen.Width / dpi - 76) / Pitch) - 2, 1, MaxVisibleApps);
         foreach (var tile in _tiles) _surface.Children.Remove(tile.Button);
         _tiles.Clear();
+        AddTile("▦", "启动台", () => ShowApplications(false));
         foreach (var path in paths.Take(capacity)) AddAppTile(path);
         AddTile("⚙", "Dock 设置与恢复", () => ShowMenu(_tiles[^1].Button, menu =>
         {
-            AddMenuItem(menu, "固定应用…", PickApp);
+            AddMenuItem(menu, "选择要固定的应用…", () => Dispatcher.BeginInvoke(new Action(() => ShowApplications(true))));
             foreach (var path in paths.Skip(capacity))
                 AddMenuItem(menu, Path.GetFileNameWithoutExtension(path), () => Dispatcher.BeginInvoke(new Action(() => UseApp(path))));
             AddMenuItem(menu, "打开设置", OpenSettings);
             AddMenuItem(menu, "关闭 Dock 并恢复任务栏", _disable);
         }));
         Width = _tiles.Count * Pitch + 76;
+        Height = _size * 1.75 + 41;
+        _plate.Height = TileSize + 10;
         _plate.Width = _tiles.Count * Pitch + 20;
         Canvas.SetLeft(_plate, 28);
-        Canvas.SetTop(_plate, 56);
+        Canvas.SetTop(_plate, Height - _plate.Height - 4);
         UpdateRunningIndicators();
         if (IsVisible) Place();
     }
@@ -155,8 +176,8 @@ internal sealed class DockWindow : Window
     private void AddAppTile(string path)
     {
         var title = Path.GetFileNameWithoutExtension(path);
-        var icon = IconFor(path);
-        var button = AddTile(icon is null ? title[..Math.Min(2, title.Length)] : new Image { Source = icon, Width = IconSize, Height = IconSize }, title, () => UseApp(path));
+        var icon = IconFor(path) ?? IconFor(Identity(path));
+        var button = AddTile(icon is null ? title[..Math.Min(2, title.Length)] : new Image { Source = icon, Width = _size * .82, Height = _size * .82 }, title, () => UseApp(path));
         var dot = new Border { Width = 5, Height = 5, CornerRadius = new CornerRadius(3), Background = Brushes.LightSkyBlue, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 1) };
         var content = new Grid();
         content.Children.Add(new ContentPresenter { Content = button.Content, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
@@ -225,6 +246,14 @@ internal sealed class DockWindow : Window
     {
         if (content is string label)
             content = new TextBlock { Text = label, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        content = new Border
+        {
+            Child = content as UIElement,
+            Width = _size, Height = _size, CornerRadius = new CornerRadius(_size * .24),
+            Background = new LinearGradientBrush(Color.FromArgb(168, 122, 142, 169), Color.FromArgb(140, 50, 63, 84), 90),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(120, 207, 225, 248)), BorderThickness = new Thickness(1),
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 0, 0)
+        };
         var scale = new ScaleTransform(1, 1);
         var position = new TranslateTransform();
         var transform = new TransformGroup();
@@ -240,13 +269,13 @@ internal sealed class DockWindow : Window
         var template = new ControlTemplate(typeof(Button)) { VisualTree = hitArea };
         var button = new Button
         {
-            Content = content, Width = 54, Height = 54, FontSize = 21, Foreground = Brushes.White, Template = template,
+            Content = content, Width = TileSize, Height = TileSize, FontSize = _size * .49, Foreground = Brushes.White, Template = template,
             ToolTip = title, Cursor = Cursors.Hand, RenderTransform = transform, RenderTransformOrigin = new Point(.5, .82)
         };
         AutomationProperties.SetName(button, title);
         button.Click += (_, _) => click();
         Canvas.SetLeft(button, 38 + Pitch * _tiles.Count);
-        Canvas.SetTop(button, 59);
+        Canvas.SetTop(button, Height - TileSize - 9);
         _surface.Children.Add(button);
         _tiles.Add(new Tile(button, scale, position));
         return button;
@@ -254,16 +283,14 @@ internal sealed class DockWindow : Window
 
     private void UseApp(string path)
     {
-        var matches = _windows.Where(window => string.Equals(window.Path, path, StringComparison.OrdinalIgnoreCase) &&
+        var matches = _windows.Where(window => string.Equals(window.Path, Identity(path), StringComparison.OrdinalIgnoreCase) &&
             DockWindows.IsWindow(window.Handle)).ToArray();
         if (matches.Length == 0) { Launch(path); return; }
-        if (matches.Length == 1) { DockWindows.Activate(matches[0].Handle); return; }
-        var anchor = _tiles.FirstOrDefault(tile => tile.Button.Tag is ValueTuple<string, Border> tag && tag.Item1 == path)?.Button ?? _tiles[^1].Button;
-        ShowMenu(anchor, menu =>
-        {
-            foreach (var window in matches)
-                AddMenuItem(menu, window.Title, () => DockWindows.Activate(window.Handle));
-        });
+        _panel?.Close();
+        var preview = new DockPreviewWindow(this, matches);
+        _panel = preview;
+        preview.Closed += (_, _) => { if (ReferenceEquals(_panel, preview)) _panel = null; };
+        preview.Show();
     }
 
     private static void Launch(string path)
@@ -275,10 +302,19 @@ internal sealed class DockWindow : Window
         }
     }
 
-    private void PickApp()
+    private void ShowApplications(bool pin)
     {
-        var picker = new OpenFileDialog { Filter = "Windows applications (*.exe)|*.exe", CheckFileExists = true };
-        if (picker.ShowDialog(this) == true) ChangePin(picker.FileName, true);
+        _panel?.Close();
+        var entries = _windows.Select(window => new DockAppPicker.ApplicationEntry(Path.GetFileNameWithoutExtension(window.Path), window.Path));
+        var picker = new DockAppPicker(pin, entries, path => IconFor(path) ?? IconFor(Identity(path))) { Owner = this };
+        _panel = picker;
+        try
+        {
+            if (picker.ShowDialog() != true || picker.SelectedPath is not string path) return;
+            if (pin) ChangePin(path, true);
+            else Launch(path);
+        }
+        finally { if (ReferenceEquals(_panel, picker)) _panel = null; }
     }
 
     private void ChangePin(string path, bool pin)
@@ -363,7 +399,7 @@ internal sealed class DockWindow : Window
         for (var i = 0; i < _tiles.Count; i++)
         {
             var tile = _tiles[i];
-            var distance = (38 + Pitch * i + 27 - cursor.X) / Pitch;
+            var distance = (38 + Pitch * i + TileSize / 2 - cursor.X) / Pitch;
             var influence = hover ? Math.Exp(-distance * distance / 1.55) : 0;
             var scale = tile.Scale.ScaleX + (1 + .48 * influence - tile.Scale.ScaleX) * blend;
             tile.Scale.ScaleX = tile.Scale.ScaleY = scale;
@@ -377,7 +413,7 @@ internal sealed class DockWindow : Window
         var running = _windows.Select(window => window.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var tile in _tiles)
             if (tile.Button.Tag is ValueTuple<string, Border> tag)
-                tag.Item2.Opacity = running.Contains(tag.Item1) ? 1 : 0;
+                tag.Item2.Opacity = running.Contains(Identity(tag.Item1)) ? 1 : 0;
     }
 
     protected override void OnClosed(EventArgs e)
